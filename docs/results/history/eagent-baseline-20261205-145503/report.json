@@ -1,0 +1,80 @@
+{
+  "system_architecture": "aarch64-unknown-linux-gnu",
+  "otp_release": "27",
+  "schedulers": 20,
+  "steps": [
+    {
+      "instances": 100,
+      "after_create": {
+        "memory": {
+          "atom": 631001,
+          "binary": 253616,
+          "code": 11218357,
+          "ets": 1309752,
+          "processes": 52639560,
+          "system": 53080855,
+          "total": 105720415
+        },
+        "process_count": 212,
+        "ets_tables": 97,
+        "top_mailboxes": [
+          {
+            "messages": 1,
+            "process": "user"
+          }
+        ]
+      },
+      "create_ms": 31,
+      "create_ms_per_instance": 0.31,
+      "created_now": 100,
+      "monitor_window": {
+        "process_count": 212,
+        "memory_total_end": 109048553,
+        "scheduler_utilization_avg": 1.6097542664277896e-5,
+        "scheduler_utilization_max": 2.928456558531402e-4,
+        "device_profiles_queue": 0,
+        "eagent_monitor_queue": 0
+      },
+      "per_instance_bytes": {
+        "binary": -8383.04,
+        "ets": 3135.44,
+        "processes": -38717.6,
+        "process_count": 0.0,
+        "total": -43133.48
+      },
+      "profile_scan_ms": 0.546,
+      "profiles_disk_bytes": 88100
+    }
+  ],
+  "window_ms": 40000,
+  "agent_processes": {
+    "started": 0,
+    "requested": 10,
+    "agent_process_bytes_avg": null,
+    "agent_process_bytes_max": null,
+    "failures": [],
+    "memory_processes_added_per_agent": -2426504.0,
+    "processes_added_per_agent": 10.0,
+    "start_ms_total": 5
+  },
+  "baseline": {
+    "memory": {
+      "atom": 631001,
+      "binary": 1091920,
+      "code": 11149961,
+      "ets": 996208,
+      "processes": 56511320,
+      "system": 53522443,
+      "total": 110033763
+    },
+    "process_count": 212,
+    "ets_tables": 97,
+    "top_mailboxes": [
+      {
+        "messages": 1,
+        "process": "user"
+      }
+    ]
+  },
+  "eagent_commit": "8d1f9a4 8d1f9a4"
+}

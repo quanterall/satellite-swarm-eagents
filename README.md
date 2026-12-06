@@ -1,0 +1,91 @@
+# satellite-swarm-eagents
+
+How far does the owner-agent idea, as implemented in [eagent](https://github.com/quanterall/eagent), scale? This
+experiment gives every simulated satellite an owner of its own,
+an agent that holds the satellite's state and decides about it, organises the owners in a hierarchy of managers,
+and grows the swarm step by step towards 1,000,000. At each step it measures what an owner costs and what breaks
+first. The owners are of two kinds: a light owner process per satellite, and, on top of it, a full
+[eagent](https://github.com/quanterall/eagent) instance as the satellite's owner agent.
+
+**Simulation only.** Nothing here can command a real spacecraft, ground station or satellite network, and nothing
+will.
+
+## What has been measured
+
+Every figure comes from a run archived with its configuration, raw report and console log
+([docs/results/history](docs/results/history/HISTORY.md)); a scale is claimed only once it is measured. The runs ran on
+**host A**, an NVIDIA DGX Spark (GB10, 20 Arm cores, 128 GB unified memory) that also served language models
+during them, each run under a memory cap with a reserve for the host's other work; **host B** is a second DGX
+Spark.
+
+- **Phase 0, the single-node prototype:** all eight acceptance tests pass at 1,000 satellites
+  ([acceptance](docs/results/phase0-acceptance.md)). A light owner costs 3.4 KB at rest; 100,000 owners take
+  0.56 GB and the whole swarm steps 168–252 times faster than real time
+  ([light owner](docs/results/phase0-light-owner.md), [simulation](docs/results/phase0-simulation.md)).
+- **Phase 1:** 10,000 satellites stable for 30 minutes of wall time (36 simulated days) with every subsystem on and
+  owners and managers killed under load ([stability](docs/results/phase1-stability.md)).
+- **Phase 2:** power and thermal models; station-keeping as a managed procedure with a candidate → shadow →
+  canary → active lifecycle; **a full eagent instance as the owner agent of every satellite and cluster, up to
+  20,000 satellites in one node**: eagent's monitor alerts, its agents read metrics, consult the cluster's agent
+  and act on the satellite through its API, every command held for a person's approval. With a real model
+  (Qwen3-Coder-Next) at 1,000 satellites the agents put 10 / 10 faulty satellites in safe hold and acted on 0 / 10
+  false alarms ([real eagents](docs/results/phase2-real-eagents.md)). What limited eagent at this scale, and
+  what was changed in eagent for it, is listed there.
+- **Phase 3, in part:** conjunction screening and collision avoidance for a cluster of 10, measured from the
+  satellites' actual orbits: a 200 m pass becomes 2,000 m, every burn through the Safety Validator, failures
+  (failed thruster, low battery, rejected or late approval) end escalated, not hidden
+  ([avoidance](docs/results/phase3-collision-avoidance.md), with eagent owners and approvals:
+  [collision-eagent](docs/results/phase3-collision-eagent.md)).
+
+**Not demonstrated:** one million fully operational satellite agents; more than one node; 100,000 satellites with
+every Phase 2 subsystem (the gate has not run); real eagent owners beyond 20,000; collision avoidance under position
+uncertainty. [docs/STATUS.md](docs/STATUS.md) lists every requirement as implemented, partial or not yet.
+
+## Running it
+
+Erlang/OTP 27 and rebar3.
+
+```sh
+rebar3 compile
+tools/test.sh                         # the test suite; every run recorded in docs/results/history/tests.jsonl
+bench/acceptance/run.sh 1000 24       # a benchmark: 1,000 satellites, 24 simulated hours
+```
+
+Every benchmark runs under `bench/guard.sh`: a memory cap, a reserve left free for the host's other work, and a
+watchdog. The eagent benchmarks (`bench/eagent_owners`, `bench/eagent_ops`, `bench/collision_eagent`) need eagent's
+source compiled in `EAGENT_DIR` (default `~/eagent`); their model is a scripted stand-in unless `SSE_MODEL=pearl`
+names a real one.
+
+**The engine with its HTTP interface** (`apps/swarm_api`, [docs/API.md](docs/API.md)) runs scenarios on request,
+for a visualisation client: runs and their control, the catalog, satellites, hierarchy, conjunctions, metrics,
+events and reports.
+
+```sh
+SWARM_API_AUTH=off SWARM_API_PORT=18610 erl -pa _build/default/lib/*/ebin \
+    -eval 'application:ensure_all_started(swarm_api)'                                 # local, no token
+ENGINE_NETWORK=<docker network> deploy/engine.sh                                       # the container, with eagent
+```
+
+## What the code is
+
+- **`apps/swarm`**, the engine:
+  - `sat_owner`: one process per satellite: its state and version, telemetry and alerts, commands at the current
+    version, deadline and manager epoch, safe hold.
+  - `swarm_mgr`: managers from the constellation to the cluster; goals go down with a fan-out limit, aggregates
+    come up; no process talks to every satellite.
+  - `swarm_orbit`, `swarm_physics`, `swarm_power`: two-body orbits, low-thrust burns (RK4), power and thermal, as
+    pure, versioned calculations the owner checks before committing.
+  - `swarm_clock`, `swarm_stepper`: integer-nanosecond simulation time, a barrier per partition, ordered events,
+    checkpoints.
+  - `swarm_safety`: the Safety Validator; every burn passes it.
+  - `swarm_model`: every model call passes it, within a budget, with a path that needs no model.
+  - `swarm_procedures`: procedures with a lifecycle and approvals.
+  - `swarm_conjunction`, `swarm_avoid`: screening and the cluster's avoidance maneuver.
+  - `swarm_eagent`: a full eagent instance as each satellite's owner agent.
+- **`apps/swarm_api`**: the HTTP interface, the run control, and conjunctions and avoidance inside a run.
+- **`bench/`**: the harnesses behind every result; **`docs/results`**: the write-ups; **`tools/`**: tests and the
+  run archive.
+
+## Licence
+
+Apache-2.0, Copyright 2026 Quanterall. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
