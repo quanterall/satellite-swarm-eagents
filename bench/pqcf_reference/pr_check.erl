@@ -1,0 +1,187 @@
+%% pr_check.erl: the engine's orbital physics against an independent reference, PQCF's
+%% Taylor-series integrator in arbitrary precision (pq_jet, github.com/quanterall/pqcf;
+%% pure Erlang, used here from a PQCF checkout, not a dependency of the engine). A
+%% regression gate: every check has a limit, and the run fails (exit 2) when one is
+%% exceeded.
+%%
+%% The engine's model checked is the current one (swarm_perturb: the full J2 force and
+%% drag, fourth-order kick-drift-kick splitting around the exact Kepler motion; burns
+%% by swarm_physics). One simulated day unless stated, positions compared:
+%%   PQCF-001  two-body, an orbit matrix (400, 600, 1,200 km; inclinations 0, 0.9 rad,
+%%             polar, retrograde 2.6 rad), the engine in 30 s steps as the satellites take them
+%%   PQCF-002  the full J2 force, the same matrix
+%%   PQCF-003  a formation member's position relative to its reference (1 km apart), J2
+%%   PQCF-004  convergence: the engine in 10, 30, 60 and 300 s steps, J2, 600 km
+%%   PQCF-005  J2's energy (kinetic plus the potential with J2) kept by the engine
+%%   PQCF-007  J2 and drag, 470 km (one band of the density table, its exponential
+%%             integrated by the reference too), 30 s and 300 s steps (the fourth-order
+%%             splitting has a negative middle step, which drag, dissipative, could mind)
+%%   PQCF-008  a burn under J2: 600 s prograde at 0.05 N, Isp 1500 s, 800 kg, then coasting
+%%             to a day; the engine's swarm_physics (thrust by RK4, J2 by the splitting)
+%%             against the reference integrating gravity, J2 and thrust together (the mass
+%%             falling as the propellant burns)
+%% The first, secular J2 model was 820 km off after a day here (docs/results/verification-pqcf.md).
+-module(pr_check).
+-export([main/1]).
+
+-define(MU, 3.986004418e14).
+-define(RE, 6378137.0).
+-define(J2, 1.08262668e-3).
+-define(DAY, 86400.0).
+-define(NS, 1000000000).
+
+%% the limits (engineering thresholds with a margin over what is measured, not
+%% physical accuracy guarantees)
+limits() ->
+    #{'PQCF-001' => 1.0e-4,          %% measured: 52 µm at worst
+      'PQCF-002' => 0.25,            %% 10.8 cm at worst (400 km, polar)
+      'PQCF-003' => 1.0e-3,          %% 0.046 mm
+      'PQCF-004' => 0.25,            %% 5.9 cm at 30 s and longer steps (substeps of at most 30 s)
+      'PQCF-005' => 1.0e-9,          %% 9e-11 at worst
+      'PQCF-007' => 0.25,            %% 6.9 cm at 30 s
+      'PQCF-008' => 0.05}.           %% 8 mm after a day
+
+main([Out]) ->
+    Checks = [pqcf001(), pqcf002(), pqcf003(), pqcf004(), pqcf005(), pqcf007(), pqcf008()],
+    L = limits(),
+    Judged = [C#{limit => maps:get(Id, L), result => case V =< maps:get(Id, L) of true -> pass; false -> fail end}
+              || #{id := Id, worst := V} = C <- Checks],
+    Result = case lists:all(fun(#{result := R}) -> R =:= pass end, Judged) of true -> pass; false -> fail end,
+    Report = #{digits => 20, day_s => ?DAY, result => Result, checks => Judged},
+    ok = file:write_file(Out, json:encode(Report)),
+    [io:format("~p  ~p  worst ~p (limit ~p)  ~ts~n", [Id, R, W, Lim, D])
+     || #{id := Id, result := R, worst := W, limit := Lim, what := D} <- Judged],
+    io:format("pqcf reference: ~s~n", [Result]),
+    case Result of pass -> ok; fail -> halt(2) end.
+
+%% -- the reference ---------------------------------------------------------------------
+
+r2() -> {add, [{mul, [{sym, x}, {sym, x}]}, {mul, [{sym, y}, {sym, y}]}, {mul, [{sym, z}, {sym, z}]}]}.
+v2() -> {add, [{mul, [{sym, vx}, {sym, vx}]}, {mul, [{sym, vy}, {sym, vy}]}, {mul, [{sym, vz}, {sym, vz}]}]}.
+
+%% the accelerations, by component: [Ax, Ay, Az], each a list of terms to add
+gravity() ->
+    R3 = {pow, r2(), {rat, -3, 2}},
+    [[{mul, [-?MU, {sym, C}, R3]}] || C <- [x, y, z]].
+
+%% J2: -mu r / r^3 * 3/2 J2 (Re/r)^2 * (x (1 - 5 z^2/r^2), y (..), z (3 - 5 z^2/r^2))
+j2() ->
+    R3 = {pow, r2(), {rat, -3, 2}},
+    K = 1.5 * ?J2 * ?RE * ?RE,
+    Inv2 = {pow, r2(), -1},
+    Z2r2 = {mul, [{sym, z}, {sym, z}, Inv2]},
+    Fxy = {mul, [K, Inv2, {add, [1, {mul, [-5, Z2r2]}]}]},
+    Fz = {mul, [K, Inv2, {add, [3, {mul, [-5, Z2r2]}]}]},
+    [[{mul, [-?MU, {sym, x}, R3, Fxy]}], [{mul, [-?MU, {sym, y}, R3, Fxy]}], [{mul, [-?MU, {sym, z}, R3, Fz]}]].
+
+%% drag, as the engine models it: -1/2 rho |v| v B, rho = Rho0 exp(-(h - H0)/Hs), h in km
+drag(B, {H0, Rho0, Hs}) ->
+    Hkm = {mul, [1.0e-3, {add, [{pow, r2(), {rat, 1, 2}}, -?RE]}]},
+    Rho = {mul, [Rho0, {exp, {mul, [-1.0 / Hs, {add, [Hkm, -float(H0)]}]}}]},
+    V = {pow, v2(), {rat, 1, 2}},
+    [[{mul, [-0.5 * B, Rho, V, {sym, C}]}] || C <- [vx, vy, vz]].
+
+%% thrust T along the velocity, the mass m0 - mdot t (t: the integration's own time)
+thrust(T, M0, Mdot) ->
+    Inv = {pow, {add, [M0, {mul, [-Mdot, {sym, t}]}]}, -1},
+    Vinv = {pow, v2(), {rat, -1, 2}},
+    [[{mul, [T, Inv, Vinv, {sym, C}]}] || C <- [vx, vy, vz]].
+
+rhs(Forces) ->
+    Acc = lists:foldl(fun(F, Acc0) -> [A ++ B || {A, B} <- lists:zip(Acc0, F)] end, [[], [], []], Forces),
+    [{sym, vx}, {sym, vy}, {sym, vz} | [{add, Terms} || Terms <- Acc]].
+
+%% the state after integrating Forces from T0 to T1 (seconds)
+reference(Forces, {{X, Y, Z}, {U, V, W}}, T0, T1) ->
+    {ok, Ys} = pq_jet:integrate(rhs(Forces), t, [x, y, z, vx, vy, vz], T0, [X, Y, Z, U, V, W], T1, #{digits => 20}),
+    [A, B, C, D, E, F] = [pq_mp:to_float(Q) || Q <- Ys],
+    {{A, B, C}, {D, E, F}}.
+
+%% -- the engine's ----------------------------------------------------------------------
+
+engine(Mode, Id, {R, V}, T, Step) ->
+    lists:foldl(fun(_, {R0, V0}) ->
+                    {ok, R1, V1, _} = swarm_orbit:propagate(R0, V0, Step),
+                    swarm_perturb:perturb(Mode, Id, {R0, V0}, {R1, V1}, Step)
+                end, {R, V}, lists:seq(1, round(T / Step))).
+
+dist({A, _}, {B, _}) -> swarm_orbit:norm(swarm_orbit:sub(A, B)).
+
+matrix() ->
+    [{Alt, Inc, swarm_orbit:circular(Alt * 1000.0, Inc, 0.3, 0.0)}
+     || Alt <- [400, 600, 1200], Inc <- [0.0, 0.9, math:pi() / 2, 2.6]].
+
+check(Id, What, Rows, Key) ->
+    #{id => Id, what => What, worst => lists:max([maps:get(Key, R) || R <- Rows]), rows => Rows}.
+
+%% -- the checks --------------------------------------------------------------------------
+
+pqcf001() ->
+    Rows = [#{alt_km => A, inc_rad => I, error_m => dist(engine(none, null, S, ?DAY, 30.0), reference([gravity()], S, 0, ?DAY))}
+            || {A, I, S} <- matrix()],
+    check('PQCF-001', <<"two-body, 12 orbits, 30 s steps, a day">>, Rows, error_m).
+
+pqcf002() ->
+    Rows = [#{alt_km => A, inc_rad => I, error_m => dist(engine(j2, null, S, ?DAY, 30.0), reference([gravity(), j2()], S, 0, ?DAY))}
+            || {A, I, S} <- matrix()],
+    check('PQCF-002', <<"full J2, 12 orbits, 30 s steps, a day">>, Rows, error_m).
+
+pqcf003() ->
+    {Rc, Vc} = Chief = swarm_orbit:circular(600000.0, 0.9, 0.3, 0.0),
+    N = swarm_perturb:u_rate(j2, Chief),
+    M = #{yc => -1000.0, rho => 200.0, alpha => 0.7, beta => 0.7 + math:pi() / 2},
+    {Rho, RhoD} = swarm_formation:target(N, M, 0.0),
+    Dep = swarm_relative:from_curv({Rc, Vc}, Rho, RhoD),
+    F = [gravity(), j2()],
+    Pr = swarm_relative:curv_position(reference(F, Chief, 0, ?DAY), reference(F, Dep, 0, ?DAY)),
+    Pe = swarm_relative:curv_position(engine(j2, null, Chief, ?DAY, 30.0), engine(j2, null, Dep, ?DAY, 30.0)),
+    check('PQCF-003', <<"a formation member's relative position, J2, 1 km, a day">>,
+          [#{error_m => swarm_orbit:norm(swarm_orbit:sub(Pe, Pr))}], error_m).
+
+pqcf004() ->
+    S = swarm_orbit:circular(600000.0, 0.9, 0.3, 0.0),
+    Ref = reference([gravity(), j2()], S, 0, ?DAY),
+    Rows = [#{step_s => St, error_m => dist(engine(j2, null, S, ?DAY, St), Ref)} || St <- [10.0, 30.0, 60.0, 300.0]],
+    check('PQCF-004', <<"convergence: J2, 600 km, 10 / 30 / 60 / 300 s steps, a day">>, Rows, error_m).
+
+%% J2's energy: v^2/2 - mu/r + mu J2 Re^2 / (2 r^3) (3 z^2/r^2 - 1), kept by the engine
+pqcf005() ->
+    E = fun({{_, _, Z} = R, V}) ->
+            Rn = swarm_orbit:norm(R),
+            swarm_orbit:dot(V, V) / 2 - ?MU / Rn + ?MU * ?J2 * ?RE * ?RE / (2 * Rn * Rn * Rn) * (3 * Z * Z / (Rn * Rn) - 1)
+        end,
+    Rows = [#{alt_km => A, inc_rad => I, relative_drift => abs((E(engine(j2, null, S, ?DAY, 30.0)) - E(S)) / E(S))}
+            || {A, I, S} <- matrix()],
+    check('PQCF-005', <<"J2's energy kept, relative drift over a day, 12 orbits">>, Rows, relative_drift).
+
+pqcf007() ->
+    S = swarm_orbit:circular(470000.0, 0.9, 0.3, 0.0),
+    B = swarm_perturb:ballistic(null),
+    %% the density table's band from 450 km (the orbit stays in it over the day)
+    Ref = reference([gravity(), j2(), drag(B, {450, 1.585e-12, 60.828})], S, 0, ?DAY),
+    Rows = [#{step_s => St, error_m => dist(engine(j2_drag, null, S, ?DAY, St), Ref)} || St <- [30.0, 300.0]],
+    check('PQCF-007', <<"J2 and drag, 470 km, 30 / 300 s steps, a day">>, Rows, error_m).
+
+pqcf008() ->
+    application:set_env(swarm, perturbations, j2),
+    S = {R, V} = swarm_orbit:circular(600000.0, 0.9, 0.3, 0.0),
+    {T, Isp, M0, Dur} = {0.05, 1500.0, 800.0, 600.0},
+    Mdot = T / (Isp * 9.80665),
+    Burn = #{start_ns => 0, end_ns => round(Dur * ?NS), thrust_n => T, isp_s => Isp, direction => prograde},
+    %% the engine: swarm_physics in 30 s steps as a satellite takes them
+    Eng = fun(Until) ->
+              St = lists:foldl(
+                  fun(K, St0) ->
+                      #{status := ok, state := St1} =
+                          swarm_physics:advance(#{sat_id => null, state_version => 1, from_ns => (K - 1) * 30 * ?NS,
+                                                  to_ns => K * 30 * ?NS, state => St0, burn => Burn}),
+                      maps:merge(St0, St1)
+                  end, #{pos_m => R, vel_mps => V, mass_kg => M0, propellant_kg => 40.0},
+                  lists:seq(1, round(Until / 30))),
+              {maps:get(pos_m, St), maps:get(vel_mps, St)}
+          end,
+    AfterBurn = reference([gravity(), j2(), thrust(T, M0, Mdot)], S, 0, Dur),
+    RefDay = reference([gravity(), j2()], AfterBurn, Dur, ?DAY),
+    Rows = [#{at_s => Dur, error_m => dist(Eng(Dur), AfterBurn)}, #{at_s => ?DAY, error_m => dist(Eng(?DAY), RefDay)}],
+    application:unset_env(swarm, perturbations),
+    check('PQCF-008', <<"a 600 s burn under J2, then coasting: after the burn and after a day">>, Rows, error_m).

@@ -1,0 +1,7 @@
+satellite-swarm-eagents
+Copyright 2026 Quanterall
+
+Licensed under the Apache License, Version 2.0 (LICENSE).
+
+It builds on eagent (https://github.com/quanterall/eagent), Copyright 2026
+Quanterall, Apache-2.0, which keeps its own NOTICE and credits.

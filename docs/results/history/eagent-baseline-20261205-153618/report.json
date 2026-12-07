@@ -1,0 +1,86 @@
+{
+  "system_architecture": "aarch64-unknown-linux-gnu",
+  "otp_release": "27",
+  "schedulers": 20,
+  "steps": [
+    {
+      "instances": 1000000,
+      "after_create": {
+        "memory": {
+          "atom": 631001,
+          "binary": 178666184,
+          "code": 11357447,
+          "ets": 1369933832,
+          "processes": 3666697184,
+          "system": 1601139209,
+          "total": 5267836393
+        },
+        "process_count": 4990,
+        "ets_tables": 107,
+        "top_mailboxes": [
+          {
+            "messages": 952,
+            "process": "eagent_monitor"
+          },
+          {
+            "messages": 1,
+            "process": "user"
+          }
+        ]
+      },
+      "create_ms": 326475,
+      "create_ms_per_instance": 0.326475,
+      "created_now": 1000000,
+      "monitor_window": {
+        "process_count": 4991,
+        "memory_total_end": 7366435553,
+        "monitor_checks_in_window": 585000,
+        "monitor_last_check_after_ms": 119335,
+        "scheduler_utilization_avg": 0.0098113814519558,
+        "scheduler_utilization_max": 0.07140304254541444,
+        "device_profiles_queue": 1561,
+        "eagent_monitor_queue": 5000
+      },
+      "per_instance_bytes": {
+        "binary": 178.42988,
+        "ets": 1368.937712,
+        "processes": 3614.209504,
+        "process_count": 0.004778,
+        "total": 5162.66931
+      },
+      "profile_scan_ms": 8704.954,
+      "profiles_disk_bytes": 881000000
+    }
+  ],
+  "window_ms": 120000,
+  "agent_processes": {
+    "started": 1000,
+    "requested": 1000,
+    "agent_process_bytes_avg": 4040.0,
+    "agent_process_bytes_max": 4040,
+    "failures": [],
+    "memory_processes_added_per_agent": -2903906.568,
+    "processes_added_per_agent": 1.354,
+    "start_ms_total": 35
+  },
+  "baseline": {
+    "memory": {
+      "atom": 631001,
+      "binary": 236304,
+      "code": 11159065,
+      "ets": 996120,
+      "processes": 52487680,
+      "system": 52679403,
+      "total": 105167083
+    },
+    "process_count": 212,
+    "ets_tables": 97,
+    "top_mailboxes": [
+      {
+        "messages": 1,
+        "process": "user"
+      }
+    ]
+  },
+  "eagent_commit": "db909ab db909ab"
+}
