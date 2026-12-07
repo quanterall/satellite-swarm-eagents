@@ -141,6 +141,79 @@ found. Three faults on the way, all mine: the samples measured against targets u
 ran while the targets moved; a postponed burn waited its own duration (up to 25 minutes) instead of a minute, breaking
 the timing of burn pairs.
 
+## Minimum separation enforced (after an external review)
+
+An external review pointed out that the separation was checked only on a reshape's plan, sampled 72 times an orbit,
+and measured only at each 10-minute sample: a closer approach between samples was not ruled out, and nothing stopped a
+burn that would bring two members close during a maneuver.
+
+- **The plan check refined:** every local minimum of the sampled distance is refined to the true closest approach
+  (golden-section search), as the conjunction screening does. A test places the closest approach halfway between two
+  samples and finds it to within 0.5 m.
+- **A check before the burns** (the formation's own: the satellites' Safety Validator does not know the formation).
+  Before a member's new burns are commanded, the next 1.5 orbits of every member are predicted from their relative
+  states, the burns already scheduled and the new ones (Clohessy-Wiltshire, each burn as a push a minute). When two
+  would come within 100 m and a member's new burns make it closer than without them, that member's burns are held for
+  this orbit (`formation_burn_refused`) and planned again the next. When it is not the new burns' doing, they are
+  kept and the prediction is reported (`formation_separation_predicted`).
+- **Measured continuously:** at each sample, each pair's least distance over the 10 minutes since the last one (every
+  60 s, refined exactly below 300 m), not only the distance at the sample.
+
+**The test:** line → ring in 12 orbits instead of 36 (too fast for these thrusters: the reshape does not finish in the
+run), one formation of ten, no perturbations:
+
+| | Least separation (continuous) | Burns held | Report `separation_kept` |
+|---|---|---|---|
+| without the check | **24 m** | — | fail |
+| with the check | **112 m** | 1 (it would have come to 73 m), and one prediction of 74 m not caused by new burns | pass |
+
+In normal flying (three formations, J2 and drag, a misfire) the check stayed silent, and the report passes. Its cost:
+at 100 formations of ten under J2 and drag the rate held (598x); the manager now takes ~11 ms per formation per
+orbit (most formations burn every orbit under J2, so most are checked) and ~100 ms per sampling round of all 100 (it
+was 0.2 ms and 21 ms): about a fifth of one core at 600x.
+
+Not yet: the prediction uses the linear relative motion (no J2 in it); the reference itself is assumed not to burn
+(its relocation burns are made by every member alike).
+
+## Formations with eagent owners (7 December 2026)
+
+With `owners: eagent` the formation scenario gives every formation satellite a full eagent instance as its owner, and
+each formation an eagent instance of its own that its satellites depend on (as on a cluster's).
+
+- **What stays with the formation's manager:** the routine formation keeping (several burns per member per orbit),
+  as a standing procedure, like station keeping. Sending each through an agent and an approval would wreck its timing.
+- **What the owners see:** each member's `formation_error_m` is one of its owner's metrics (normal up to 30 m), next
+  to battery, temperature, propellant and altitude; eagent's own monitor alerts when a member is out of place and has
+  the alert analysed.
+- **What needs the owners:** a relocation or a reshape of the whole formation. The manager asks every satellite's
+  owner agent (`FORMATION-MANEUVER ...`); the agent checks its satellite and sends `formation_consent` through the
+  satellite's API, which waits in eagent's approvals for its human owner (here a scripted operator); the maneuver
+  starts when every owner consented, and is refused after two orbits without (`formation_maneuver_refused`, naming
+  the missing). Events `formation_consent_requested`, `_given`, `_complete`; `/formations` shows `consent`.
+
+Measured (one formation of six, 100 satellites, 600x, the model a scripted stand-in, approvals after 120 s):
+
+| | |
+|---|---|
+| misfire on a member at 3.3 h | its owner's eagent monitor opened an alert on `formation_error_m` (237–657 m in the runs), analysed it, and closed it after the recovery |
+| relocation asked at 12.07 h | six owner agents ran, six consents went through eagent's approvals; complete at 12.24 h (about 10 simulated minutes; the approvals waited 300 s, not 120, as the operator acts at the manager's tick, five simulated minutes at 600x) |
+| the relocation | started at once; 2 km in 8 orbits, done at 30.5 h, members within 5 m, 25 g of propellant; report `pass` |
+| misfire alone, with owners and without | the same recovery (6.7 m and 7.9 m at 16.7 h) |
+
+Two faults of mine on the way:
+- A satellite sent its readings to its owner only within its report to its cluster manager; a formation's satellites
+  have none, so their owners had no readings at all (the agents answered "battery undefined" and declined). The
+  readings no longer depend on a cluster manager.
+- **A deadlock:** the manager ran the scripted operator in its own process; approving a consent made eagent call the
+  satellite's API, which called the manager to record it, which was busy approving: each waited five seconds, and the
+  formation had no burns for some five simulated hours (a misfired member reached 878 m). Consents are now recorded in
+  a table the manager reads at its tick.
+
+Not yet: the real model (the stand-in shows eagent's path, not a model's judgement); runs are not exactly repeatable
+(the misfire's peak was 353 m in one run and 654 m in another with the same settings, burns being timed against the
+wall-clock tick); a relocation started while a member is still recovering sets it off again (a second excursion to
+508 m): the manager should wait for the formation to be in place.
+
 ## Not yet
 
 - ~~Perturbations~~: done, see [phase5-perturbations.md](phase5-perturbations.md) (J2 and drag; formations within 30 m).

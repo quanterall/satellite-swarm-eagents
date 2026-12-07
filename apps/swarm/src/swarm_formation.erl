@@ -29,7 +29,7 @@
 -module(swarm_formation).
 
 -export([target/3, error/4, plan/4, plan/5, defaults/0]).
--export([rereference/2, interpolate/3, min_separation/3]).
+-export([rereference/2, interpolate/3, min_separation/3, min_separation_pair/2, predicted_separation/4, predicted_separation/5]).
 
 defaults() ->
     #{tau_s => 2 * 5700.0,          %% correct an along-track error over about two orbits
@@ -145,13 +145,75 @@ interpolate(From, To, S0) ->
      end || #{sat := Id, yc := Y1, rho := R1} = T <- To].
 
 %% The least distance between any two of the targets (the reference included, at
-%% the origin) over one orbit, sampled every 1/72 of it.
+%% the origin) over one orbit: each pair sampled every 1/72 of it and every local
+%% minimum refined (golden section within a sample on each side), so a closer
+%% approach between samples is not missed.
 min_separation(N, Members, _) ->
     Period = 2 * math:pi() / N,
-    Ts = [Period * K / 72 || K <- lists:seq(0, 71)],
     Pos = fun(M, T) -> element(1, target(N, M, T)) end,
-    lists:min([D || T <- Ts,
-                    Ps <- [[{0.0, 0.0, 0.0} | [Pos(M, T) || M <- Members]]],
-                    {I, A} <- lists:enumerate(Ps), {J, B} <- lists:enumerate(Ps), I < J,
-                    D <- [swarm_orbit:norm(swarm_orbit:sub(A, B))]]).
+    Tracks = [fun(_) -> {0.0, 0.0, 0.0} end | [fun(T) -> Pos(M, T) end || M <- Members]],
+    pairs_min(Tracks, 0.0, Period, Period / 72).
+
+%% the same, with the two that come closest: {Min_m, {A, B}}, a member's id (its `sat`)
+%% or `reference`
+min_separation_pair(N, Members) ->
+    Period = 2 * math:pi() / N,
+    Pos = fun(M, T) -> element(1, target(N, M, T)) end,
+    Named = [{reference, fun(_) -> {0.0, 0.0, 0.0} end} | [{maps:get(sat, M, I), fun(T) -> Pos(M, T) end}
+                                                          || {I, M} <- lists:enumerate(Members)]],
+    lists:min([{pair_min(Fa, Fb, 0.0, Period, Period / 72), {A, B}}
+               || {I, {A, Fa}} <- lists:enumerate(Named), {J, {B, Fb}} <- lists:enumerate(Named), I < J]).
+
+%% Where the members will be over the next Horizon seconds, from their relative
+%% states now ([{Id, Rel}], Clohessy-Wiltshire) and the burns planned for them
+%% ([{Id, [{Tau_s, Dv_rtn}]}], impulses), the reference at the origin: the least
+%% distance between any two, refined as in min_separation/3, and the pair.
+%% -> {Min_m, {IdA, IdB}}
+predicted_separation(N, Rels, Planned, Horizon) -> predicted_separation(N, Rels, Planned, Horizon, all).
+
+%% Only the pairs with at least one of Only (a list of ids) in them: a new burn changes
+%% nothing between two others.
+predicted_separation(N, Rels, Planned, Horizon, Only) ->
+    Track = fun(Id, Rel) ->
+                Imp = proplists:get_value(Id, Planned, []),
+                fun(T) ->
+                    P0 = element(1, swarm_relative:hcw(N, Rel, T)),
+                    lists:foldl(fun({Tb, Dv}, Acc) when Tb < T ->
+                                        swarm_orbit:add(Acc, element(1, swarm_relative:hcw(N, {{0.0, 0.0, 0.0}, Dv}, T - Tb)));
+                                   (_, Acc) -> Acc
+                                end, P0, Imp)
+                end
+            end,
+    Named = [{reference, fun(_) -> {0.0, 0.0, 0.0} end} | [{Id, Track(Id, Rel)} || {Id, Rel} <- Rels]],
+    Step = 2 * math:pi() / N / 72,
+    In = fun(X) -> Only =:= all orelse lists:member(X, Only) end,
+    lists:min([{infinity, none} | [{pair_min(Fa, Fb, 0.0, Horizon, Step), {A, B}}
+                                    || {I, {A, Fa}} <- lists:enumerate(Named), {J, {B, Fb}} <- lists:enumerate(Named), I < J,
+                                       In(A) orelse In(B)]]).
+
+pairs_min(Tracks, From, To, Step) ->
+    lists:min([pair_min(Fa, Fb, From, To, Step)
+               || {I, Fa} <- lists:enumerate(Tracks), {J, Fb} <- lists:enumerate(Tracks), I < J]).
+
+%% the least distance of two tracks over [From, To]: samples every Step, each local
+%% minimum refined by golden-section search within a step on each side
+pair_min(Fa, Fb, From, To, Step) ->
+    D = fun(T) -> swarm_orbit:norm(swarm_orbit:sub(Fa(T), Fb(T))) end,
+    K = max(2, ceil((To - From) / Step)),
+    Ts = [From + (To - From) * I / K || I <- lists:seq(0, K)],
+    Ds = [D(T) || T <- Ts],
+    S = lists:zip(Ts, Ds),
+    H = (To - From) / K,
+    Minima = [T || {{_, D0}, {T, D1}, {_, D2}} <- lists:zip3(S, tl(S) ++ [lists:last(S)], tl(tl(S)) ++ [lists:last(S), lists:last(S)]),
+                   D1 =< D0, D1 =< D2],
+    lists:min(Ds ++ [golden(D, max(From, T - H), min(To, T + H), 40) || T <- Minima]).
+
+golden(F, A, B, 0) -> F((A + B) / 2);
+golden(F, A, B, K) ->
+    Phi = 0.6180339887498949,
+    C = B - Phi * (B - A), E = A + Phi * (B - A),
+    case F(C) < F(E) of
+        true -> golden(F, A, E, K - 1);
+        false -> golden(F, C, B, K - 1)
+    end.
 

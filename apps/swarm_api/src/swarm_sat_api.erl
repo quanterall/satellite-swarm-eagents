@@ -6,7 +6,9 @@
 %%   GET  /sats/<id>/status     the satellite's state (sat_owner:status/1)
 %%   POST /sats/<id>/commands   {"type": "safe_hold" | "resume"}, or
 %%                              {"type": "burn", "direction": "prograde" | "retrograde", "duration_s": N}
-%%                              (a burn starts now; the Safety Validator decides it)
+%%                              (a burn starts now; the Safety Validator decides it), or
+%%                              {"type": "formation_consent", "formation": F, "maneuver": "relocation" | "reshape"}
+%%                              (the owner's consent to its formation's maneuver, to the formation's manager)
 %% A command goes to the satellite with its current state version and manager
 %% epoch and a 10-minute (simulated) deadline; the satellite decides with its
 %% own checks (sat_owner:command/2). Any other type is refused here.
@@ -47,8 +49,14 @@ command(Pid, Id, #{<<"type">> := <<"burn">>, <<"direction">> := D, <<"duration_s
         {accepted, Out} -> {200, Out};
         {St, Out} -> {409, Out#{status => St}}
     end;
+command(_, Id, #{<<"type">> := <<"formation_consent">>, <<"formation">> := F, <<"maneuver">> := K}) ->
+    case swarm_formations:consent(Id, F, K) of
+        ok -> {200, #{consent => recorded, formation => F, maneuver => K}};
+        {error, Why} -> {409, #{error => Why}}
+    end;
 command(_, _, _) ->
-    {400, #{error => <<"type must be safe_hold, resume, or burn with direction (prograde or retrograde) and duration_s">>}}.
+    {400, #{error => <<"type must be safe_hold, resume, burn with direction (prograde or retrograde) and duration_s, "
+                       "or formation_consent with formation and maneuver">>}}.
 
 jsonable(M) when is_map(M) -> maps:from_list([{K, jsonable(V)} || {K, V} <- maps:to_list(M)]);
 jsonable(L) when is_list(L) -> [jsonable(X) || X <- L];

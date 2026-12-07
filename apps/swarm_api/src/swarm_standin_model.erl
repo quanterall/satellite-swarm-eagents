@@ -23,13 +23,19 @@
 %%       round 2: battery at or above 400 Wh -> device_api POST /commands
 %%                {"type": "burn", "direction": <d>, "duration_s": <s>}; otherwise no burn
 %%       round 3: a final answer naming the command's outcome
+%%   "FORMATION-MANEUVER sat=<id> formation=<f> maneuver=<k>"   (the formation's manager asks consent)
+%%       round 1: device_metrics summary of battery_wh
+%%       round 2: battery at or above 400 Wh -> device_api POST /commands
+%%                {"type": "formation_consent", "formation": <f>, "maneuver": <k>}; otherwise no consent
+%%       round 3: a final answer naming the command's outcome
 %%   anything else                  (alert analyses, ...) a short final answer
 %% Calls are counted by kind (persistent_term eo_model_calls).
 -module(swarm_standin_model).
 -export([init/2, kinds/0]).
 
 kinds() -> [alert_round1, alert_command, alert_no_action, alert_final, question_round1, question_final,
-            cluster, other, unparsed, conj_round1, conj_command, conj_no_burn, conj_final].
+            cluster, other, unparsed, conj_round1, conj_command, conj_no_burn, conj_final,
+            form_round1, form_consent, form_decline, form_final].
 
 init(Req0, State) ->
     {ok, Body, Req1} = read_all(Req0, <<>>),
@@ -63,7 +69,27 @@ respond(Msgs0) ->
     case re:run(User, <<"CONJUNCTION sat=([A-Za-z0-9_-]+).*burn direction=(prograde|retrograde) duration_s=([0-9.]+)">>,
                 [dotall, {capture, all_but_first, binary}]) of
         {match, [Sat, Dir, Dur]} -> conjunction(Sat, Dir, Dur, Msgs);
-        nomatch -> respond1(User, Msgs)
+        nomatch ->
+            case re:run(User, <<"FORMATION-MANEUVER sat=([A-Za-z0-9_-]+) formation=([A-Za-z0-9_-]+) maneuver=([a-z]+)">>,
+                        [{capture, all_but_first, binary}]) of
+                {match, [Sat, F, K]} -> formation(Sat, F, K, Msgs);
+                nomatch -> respond1(User, Msgs)
+            end
+    end.
+
+formation(Sat, F, K, Msgs) ->
+    Called = [N || #{<<"role">> := <<"assistant">>, <<"tool_calls">> := Cs} <- Msgs, is_list(Cs),
+                   #{<<"function">> := #{<<"name">> := N}} <- Cs],
+    Results = [C || #{<<"role">> := <<"tool">>, <<"content">> := C} <- Msgs, is_binary(C)],
+    case {Called, lists:member(<<"device_api">>, Called), battery(Results)} of
+        {[], _, _} -> {form_round1, calls([{<<"device_metrics">>, summary(Sat)}])};
+        {_, true, _} -> {form_final, text(<<"Consent sent: ", (outcome(Results))/binary>>)};
+        {_, false, B} when is_number(B), B >= 400 ->
+            {form_consent, calls([{<<"device_api">>, #{<<"device">> => Sat, <<"path">> => <<"/commands">>, <<"method">> => <<"POST">>,
+                                                       <<"body">> => #{<<"type">> => <<"formation_consent">>,
+                                                                       <<"formation">> => F, <<"maneuver">> => K}}}])};
+        {_, false, B} ->
+            {form_decline, text(iolist_to_binary(io_lib:format("Battery ~p Wh is below its minimum: the satellite cannot take part.", [B])))}
     end.
 
 conjunction(Sat, Dir, Dur, Msgs) ->
@@ -143,7 +169,7 @@ num(V) -> try binary_to_float(V) catch _:_ -> try float(binary_to_integer(V)) ca
 current(Msgs) ->
     Marked = [I || {I, #{<<"role">> := <<"user">>, <<"content">> := C}} <- lists:enumerate(Msgs), is_binary(C),
                    binary:match(C, [<<"ALERT sat=">>, <<"QUESTION sat=">>, <<"CLUSTER-QUESTION">>,
-                                    <<"CONJUNCTION sat=">>]) =/= nomatch],
+                                    <<"CONJUNCTION sat=">>, <<"FORMATION-MANEUVER sat=">>]) =/= nomatch],
     case Marked of
         [] ->
             Us = [C || #{<<"role">> := <<"user">>, <<"content">> := C} <- Msgs, is_binary(C)],

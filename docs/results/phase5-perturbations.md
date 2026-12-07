@@ -71,6 +71,29 @@ under J2 from the start; steps 4–6 were differences between that and the engin
 (The misfire recovery is slower than before the integral action, 6.8 h to under 30 m in phase 4, with a ripple to
 ~45 m while the drift offset settles.)
 
+## A correction to the drag (7 December 2026)
+
+The drag was applied as one change of velocity at the end of each step, so the position did not feel it during the
+step, and the result depended on the step's length: a day at 450 km simulated in 30 s steps and in 300 s steps ended
+**16 m apart**. (The claim above that the result does not depend on the step was tested for J2 only.) It showed when
+a formation's navigation filter, stepping between measurements, disagreed with the satellites, stepping 30 s.
+
+Drag is now applied kick-drift-kick: half its change of velocity before the step's motion, half after; a burn's thrust
+in the step is kept. A day in 30 s and 300 s steps now ends within a centimetre (a test checks it), and another test
+checks that a burn still moves the satellite under J2 and drag (a first version of the correction lost the thrust).
+
+Re-measured under J2 and drag with the corrected drag, as above:
+
+| | Before the correction | After |
+|---|---|---|
+| three formations of ten, 25 h: largest error at the end / worst | 11.7 m / 21.5 m | 10.1 m / 19.6 m |
+| burns, propellant per member per day | 484, 0.92 g | 512, 0.92 g |
+| with a misfire: the misfired member's peak; undisturbed formations' worst | 361 m; 19.5 m | 363 m; 20.8 m |
+| collision scenario (1,000 satellites, one object) | pass | pass |
+
+The conclusions stand; the numbers move by a few metres. (In the collision run the object, on its elliptical orbit,
+also passed several other satellites after the planned encounter: six maneuvers, all resolved.)
+
 ## Collision avoidance under perturbations
 
 The collision scenario (1,000 satellites, 600x) passes under `j2_drag` as under `none`: conjunctions found and

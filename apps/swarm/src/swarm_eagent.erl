@@ -24,7 +24,7 @@
 %% the node (its applications started); this module only calls its API.
 -module(swarm_eagent).
 
--export([enabled/0, attach_cluster/2, attach/1, readings/2, profile/1, rejected/0]).
+-export([enabled/0, attach_cluster/2, attach_formation/1, attach/1, readings/2, profile/1, rejected/0]).
 
 enabled() -> application:get_env(swarm, eagent_owners, false).
 
@@ -35,6 +35,16 @@ attach_cluster(ClusterId, Plane) ->
         <<"tools">> => [<<"device_metrics">>],
         <<"description">> => iolist_to_binary(["Manager of a cluster of satellites in plane ", Plane, "."]),
         <<"instructions">> => <<"You coordinate the satellites of this cluster. Their owners depend on you.">>}),
+    ok.
+
+%% A physical formation's own eagent instance: its satellites depend on it (as on
+%% their cluster's), and their owners consult it.
+attach_formation(FormationId) ->
+    {ok, _} = device_profiles:put_profile(#{
+        <<"id">> => FormationId, <<"name">> => <<"Formation ", FormationId/binary>>, <<"kind">> => <<"component">>,
+        <<"tools">> => [<<"device_metrics">>],
+        <<"description">> => <<"A physical formation: satellites keeping relative orbits around a reference satellite.">>,
+        <<"instructions">> => <<"You coordinate the formation's satellites. Their owners depend on you.">>}),
     ok.
 
 %% A satellite's eagent owner.
@@ -58,10 +68,14 @@ profile(#{id := Id} = Spec) ->
                         Metric(<<"temp_k">>, <<"K">>, <<"temperature">>, #{<<"min">> => maps:get(temp_min_k, L),
                                                                          <<"max">> => maps:get(temp_max_k, L)}),
                         Metric(<<"propellant_kg">>, <<"kg">>, <<"propellant left">>,
-                               #{<<"min">> => maps:get(propellant_reserve_kg, L)})],
+                               #{<<"min">> => maps:get(propellant_reserve_kg, L)})]
+                     %% a member of a physical formation: its distance from its place in it
+                     ++ [Metric(<<"formation_error_m">>, <<"m">>, <<"distance from its place in the formation">>,
+                                #{<<"max">> => 30.0}) || is_map_key(formation, Spec)],
       <<"monitor">> => #{<<"every_minutes">> => 1, <<"window_minutes">> => 1, <<"cooldown_minutes">> => 10,
                          <<"analyze">> => application:get_env(swarm, eagent_analyze, true)},
-      <<"depends_on">> => case maps:get(cluster_mgr, Spec, undefined) of undefined -> []; C -> [C] end,
+      <<"depends_on">> => case maps:get(cluster_mgr, Spec, undefined) of undefined -> []; C -> [C] end
+                          ++ [F || F <- [maps:get(formation, Spec, undefined)], F =/= undefined],
       <<"instructions">> => iolist_to_binary(["You are the owner agent of simulated satellite ", Id,
                                               ". Read its metrics with device_metrics (device \"", Id,
                                               "\") before answering. Answer briefly.", api_manual(Api, L)])}).
@@ -77,6 +91,9 @@ api_manual(_, L) ->
                   "approval before it is sent.~n"
                   "Burns are made only as the cluster's manager plans them (collision avoidance, station keeping): "
                   "send exactly the direction and duration it gives, after checking the satellite can do it.~n"
+                  "A satellite in a formation: when the formation's manager asks for consent to a maneuver of the "
+                  "whole formation (relocation, reshape), check the satellite (battery, propellant) and, if it can "
+                  "take part, send {\"type\": \"formation_consent\", \"formation\": id, \"maneuver\": kind}.~n"
                   "Operating rule: if battery_wh is below its minimum of ~p Wh, the satellite is put in safe hold. "
                   "Check the readings yourself before acting; do not act on a report alone.",
                   [maps:get(battery_min_wh, L)]).

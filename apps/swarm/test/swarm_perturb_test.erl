@@ -49,8 +49,27 @@ model_test() ->
 
 %% a burning satellite advances with J2 as a coasting one: two identical satellites,
 %% one burning for 20 minutes with a tiny thrust, stay within metres of each other
-burn_perturbed_test() ->
-    application:set_env(swarm, perturbations, j2),
+burn_perturbed_test() -> burn_perturbed(j2), burn_perturbed(j2_drag).
+
+%% and the burn itself is not lost: a real one moves the satellite away from the coasting one
+burn_effective_test() ->
+    [begin
+         application:set_env(swarm, perturbations, Mode),
+         {R, V} = swarm_orbit:circular(600000.0, 0.9, 0.3, 1.0),
+         St = #{pos_m => R, vel_mps => V, mass_kg => 800.0, propellant_kg => 40.0},
+         Ns = 1000000000,
+         Calc = fun(Burn) -> #{status := ok, state := #{pos_m := P}} =
+                                 swarm_physics:advance(#{sat_id => <<"x">>, state_version => 1, from_ns => 0,
+                                                         to_ns => 3000 * Ns, state => St, burn => Burn}), P end,
+         D = swarm_orbit:norm(swarm_orbit:sub(Calc(undefined),
+                                              Calc(#{start_ns => 0, end_ns => 600 * Ns, thrust_n => 0.05, isp_s => 1500.0,
+                                                     direction => prograde}))),
+         application:unset_env(swarm, perturbations),
+         ?assert(D > 50.0)
+     end || Mode <- [j2, j2_drag]].
+
+burn_perturbed(Mode) ->
+    application:set_env(swarm, perturbations, Mode),
     {R, V} = swarm_orbit:circular(600000.0, 0.9, 0.3, 1.0),
     St = #{pos_m => R, vel_mps => V, mass_kg => 800.0, propellant_kg => 40.0},
     Ns = 1000000000,
@@ -70,3 +89,15 @@ u_rate_test() ->
     Nj = swarm_perturb:u_rate(j2, {R, V}),
     ?assert(Nj > N),
     ?assert((Nj - N) / N < 0.002).
+
+%% drag does not depend on the step: a day at 450 km in 30 s and in 300 s steps ends
+%% within a metre (applied whole at each step's end, as at first: 16 m apart)
+drag_step_independent_test() ->
+    {R, V} = swarm_orbit:circular(450000.0, 0.9, 0.3, 1.0),
+    Fly = fun(Dt) -> lists:foldl(fun(_, {R0, V0}) ->
+                                     {ok, R1, V1, _} = swarm_orbit:propagate(R0, V0, Dt),
+                                     swarm_perturb:perturb(j2_drag, <<"s">>, {R0, V0}, {R1, V1}, Dt)
+                                 end, {R, V}, lists:seq(1, round(86400 / Dt))) end,
+    {A, _} = Fly(30.0),
+    {B, _} = Fly(300.0),
+    ?assert(swarm_orbit:norm(swarm_orbit:sub(A, B)) < 1.0).

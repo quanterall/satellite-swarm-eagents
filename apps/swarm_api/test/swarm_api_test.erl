@@ -49,12 +49,22 @@ formations_kept() ->
         http_get("/runs/" ++ R ++ "/satellites/form-001-m01"),
     {200, #{<<"criteria">> := Cs}} = http_get("/runs/" ++ R ++ "/report"),
     ?assert(lists:any(fun(#{<<"criterion">> := <<"formations_kept">>, <<"result">> := <<"pass">>}) -> true; (_) -> false end, Cs)),
+    %% each member's position and target relative to the reference at the sample's time, and one formation only
+    {200, #{<<"formations">> := [#{<<"formation_id">> := <<"form-002">>, <<"sample_ns">> := Sn,
+                                   <<"members">> := [#{<<"position_rtn_m">> := [_, _, _], <<"target_rtn_m">> := [_, _, _]} | _]}]}} =
+        http_get("/runs/" ++ R ++ "/formations?formation=form-002"),
+    ?assert(is_integer(Sn)),
     {200, #{<<"state">> := <<"stopped">>}} = post("/runs/" ++ R ++ "/stop", #{}),
     %% after the stop (a visualisation client found a 500 here): the satellite, its formation group, the formations
     {200, #{<<"live">> := false, <<"formation">> := #{<<"formation_id">> := <<"form-001">>, <<"role">> := <<"member">>}}} =
         http_get("/runs/" ++ R ++ "/satellites/form-001-m01"),
     {200, #{<<"formation">> := #{<<"role">> := <<"chief">>}}} = http_get("/runs/" ++ R ++ "/satellites/form-001-chief"),
-    {200, #{<<"formations">> := [_, _]}} = http_get("/runs/" ++ R ++ "/formations").
+    {200, #{<<"formations">> := [_, _]}} = http_get("/runs/" ++ R ++ "/formations"),
+    %% a stopped run is marked stored at once (it answered 410 not_kept once the next run
+    %% started), and the runs list carries its physics
+    {200, #{<<"runs">> := Runs}} = http_get("/runs"),
+    [#{<<"stored">> := true, <<"perturbations">> := <<"none">>, <<"navigation">> := <<"exact">>}] =
+        [X || #{<<"run_id">> := I} = X <- Runs, binary_to_list(I) =:= R].
 
 %% a collision run: the object found, the cluster moved, the conjunction resolved
 collision_resolved() ->

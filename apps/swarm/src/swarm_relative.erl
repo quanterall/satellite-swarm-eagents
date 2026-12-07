@@ -25,7 +25,9 @@
 -module(swarm_relative).
 
 -export([frame/2, to_rtn/2, from_rtn/3, rate/2, mean_motion/1, hcw/3, pco/5, centres/2]).
--export([to_curv/2, from_curv/3]).
+-export([to_curv/2, from_curv/3, curv_position/2]).
+
+curv_position(Chief, Dep) -> curv_pos(Chief, Dep).
 
 %% {Ur, Ut, Un}, the unit vectors of the chief's RTN frame
 frame(Rc, Vc) ->

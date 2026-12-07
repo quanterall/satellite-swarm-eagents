@@ -22,7 +22,7 @@ or ground system.
 |---|---|
 | `GET /health` | engine, build, status |
 | `GET /scenarios` | the scenarios and their parameters with defaults and limits |
-| `GET /runs` | this host's runs, newest first |
+| `GET /runs` | this host's runs, newest first (the last 20 in memory; an older one is still read from the files by its id), each with `stored`, `perturbations` and `navigation` |
 | `POST /runs` | start one: `{"scenario_id", "params", "seed"}`. One run at a time: `409 run_active`; `owners: eagent` above 10,000 satellites: `400` |
 | `POST /runs/{id}/pause`, `/resume`, `/stop` | control; stop frees the constellation's memory, its data stays readable |
 | `POST /runs/{id}/scale` | `403 control_disabled` (a running constellation cannot grow yet) |
@@ -103,6 +103,23 @@ Latency to completion and stale results are not measured and so not served.
   `maneuver` (`kind` `relocation` | `reshape`, `started_ns`, `planned_end_ns`, and `distance_m` or `to_shape`) while
   one is under way, else null; each member's target as it is at that moment.
 
+### Formations with eagent owners (`owners: eagent`)
+
+Every formation satellite has an eagent owner, each formation an eagent instance of its own. A member's
+`formation_error_m` is one of its owner's metrics (eagent alerts above 30 m). A relocation or reshape waits for every
+owner's consent (the owner agent sends `{"type": "formation_consent", "formation": id, "maneuver": kind}` through the
+satellite's API, approved by its human owner): events `formation_consent_requested`, `formation_consent_given`,
+`formation_consent_complete`, or `formation_maneuver_refused` after two orbits without; `/formations` shows `consent`.
+
+### Drawing a formation at one moment
+
+Each member in `/formations` carries `position_rtn_m` and `target_rtn_m`, `[x, y, z]` relative to its reference in the
+curvilinear frame (`x` radial, `y` along-track, `z` cross-track, metres), both at the formation's `sample_ns`, the time
+its `error_m` was measured (the distance between the two): a client can draw the formation as the manager measured
+it, with no propagation of its own. `?formation=<id>` answers that formation only. `formation_reshape_refused`
+carries `min_separation_planned_m`, `closest` (the two members, or `reference`, that would come closest) and
+`at_fraction` (how far through the change, 0–1).
+
 ### A member's target (`yc`, `rho`, `alpha`, `beta`, `rho_z`)
 
 In the reference satellite's frame, curvilinear: `x` radial (the difference of the two orbit radii), `y` along-track
@@ -117,6 +134,31 @@ formation was placed (the time of its `formation_created` event):
 An ellipse in the orbit's plane (rho/2 radially, rho along-track) around the along-track place `yc`, and a cross-track
 oscillation of its own; `beta = alpha + π/2` is a helix, whose radial and cross-track offsets are never zero together.
 Angles in radians. `error_m` is the member's distance from this point.
+
+### Navigation (`navigation`, every scenario)
+
+`exact` (default: the managers read the true states, as before), `dgnss` or `gnss`: measured states with errors
+(synthetic; relative 0.1 m and 0.1 mm/s, or 1 m and 1 mm/s), from which a formation's manager estimates each member's
+relative orbit. The report measures the true states. `/formations` `manager` gains `nav_pos_rms_m`,
+`nav_vel_rms_mmps`, `nav_pos_max_m`, `nav_vel_max_mmps` (the estimates against the truth), `nav_estimates`,
+`nav_fit_used`, `nav_fit_rejected`, `nav_fit_short`. Details: [results/phase6-navigation.md](results/phase6-navigation.md).
+
+### Uncertain orbits and collision probability (collision scenario)
+
+`object_sigma_m` (default 0: exact) gives each object a catalogued orbit with that 1-sigma along-track error (0.2 of it
+radially, 0.4 across) at the encounter; the engine screens and plans with it. `decision`: `miss` (default) or
+`probability` (maneuver when the collision probability is above `pc_threshold`, default 1e-4; combined radius
+`hard_body_m`, default 10). Each conjunction event gains `pc`, `pc_at_detection`, `required_miss_m` (the miss that
+brings it under the threshold) and `true_miss_m` (with the object's true orbit); the report gains `no_collision`.
+Details: [results/phase3-collision-probability.md](results/phase3-collision-probability.md).
+
+### Coordination between clusters (collision scenario)
+
+A maneuver may not bring the cluster close to other satellites. Of the escapes that clear the object, the cheapest
+that creates no new conjunction is taken; when every escape would create one, the satellites in the way join it
+(event `conjunction_coordinated`). The plan in `/conjunctions` has `neighbours_screened`, `rejected`, `joined`,
+`new_conjunctions`. Parameters `neighbours` (`none` | `behind` | `ahead` | `both`) and `neighbour_km` (default 3.5)
+place satellites (shell `N`) on each threatened satellite's own orbit, to test it.
 
 ### Perturbations (`perturbations`, every scenario)
 

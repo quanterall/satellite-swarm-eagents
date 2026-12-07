@@ -28,12 +28,20 @@ enabled() -> application:get_env(swarm, perturbations, none).
 
 %% The coasting step's result {R1, V1} (from {R0, V0} over Dt seconds), perturbed.
 perturb(none, _, _, R1V1, _) -> R1V1;
-perturb(Mode, Id, {R0, V0}, {R1, V1}, Dt) ->
-    {R2, V2} = j2_step({R0, V0}, {R1, V1}, Dt),
-    case Mode of
-        j2_drag -> {R2, drag(R2, V2, Dt, ballistic(Id))};
-        _ -> {R2, V2}
-    end.
+perturb(j2_drag, Id, {R0, V0}, {R1, V1}, Dt) ->
+    %% drag kick-drift-kick: half its change of velocity before the step's motion, half
+    %% after. Applied to the velocity at the end only (as at first), the position did not
+    %% feel it during the step and the result depended on the step's length (a day at
+    %% 450 km in 30 s or 300 s steps: 16 m apart). The state given may carry a burn's
+    %% thrust (a burn step): its difference from plain coasting is kept and added back.
+    B = ballistic(Id),
+    {ok, Rc, Vc, _} = swarm_orbit:propagate(R0, V0, Dt),
+    {Tr, Tv} = {swarm_orbit:sub(R1, Rc), swarm_orbit:sub(V1, Vc)},
+    {ok, Ra, Va, _} = swarm_orbit:propagate(R0, drag(R0, V0, Dt / 2, B), Dt),
+    {R2, V2} = j2_step({R0, V0}, {swarm_orbit:add(Ra, Tr), swarm_orbit:add(Va, Tv)}, Dt),
+    {R2, drag(R2, V2, Dt / 2, B)};
+perturb(Mode, _Id, {R0, V0}, {R1, V1}, Dt) when Mode =:= j2 ->
+    j2_step({R0, V0}, {R1, V1}, Dt).
 
 %% The rate at which a satellite advances along its orbit (its argument of
 %% latitude), rad/s: the mean motion, and with J2 its secular correction. A

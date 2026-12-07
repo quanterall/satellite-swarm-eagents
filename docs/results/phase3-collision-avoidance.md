@@ -115,3 +115,32 @@ are not checked against each other, and positions are exact.
 - **Uncertainty**: positions are exact here (two-body, no measurement error). Real screening works with
   covariances and collision probabilities.
 - Perturbations (drag, J2) are not modelled anywhere in the simulation.
+
+
+## Coordination between clusters (7 December 2026)
+
+An escape drifts the cluster along its orbit, and that can bring it close to other satellites. The planner
+(`swarm_avoid`) now treats the satellites near the cluster as a constraint. The engine screens them over the window,
+within 20 km of any of the cluster's satellites.
+- **The choice:** of the escapes that clear the object, it takes the cheapest that creates no *new* conjunction. A pass
+  already below the target without a maneuver is the screening's business, not counted against the maneuver.
+- **When every escape would create one:** the cheapest is taken, and the satellites in its way join it. They make the
+  same burn at the same moment, commanded by their own manager, and come back to their slots with the cluster. No
+  negotiation or refusal by the other manager is modelled.
+- Events `conjunction_coordinated` (a rejected direction and its conflicts; a satellite that joins); the plan in
+  `/conjunctions` has `neighbours_screened`, `rejected`, `joined`, `new_conjunctions`.
+
+Measured, collision scenario, 1,000 satellites, 600x, one object:
+
+| Neighbours | What the planner did | New conjunctions after | Report |
+|---|---|---|---|
+| none placed | the cheaper prograde escape would have come within 2 km of a satellite of the adjacent plane: retrograde taken instead | 0 | pass |
+| one 3.5 km ahead (parameter `neighbours`) | both escapes blocked (prograde by the adjacent-plane satellite, retrograde by the neighbour): prograde, the adjacent-plane satellite joins | 0 | pass |
+| one ahead and one behind | both blocked: prograde, the neighbour behind and the adjacent-plane satellite join | 0 | pass |
+
+The first row is in the ordinary constellation with no placed neighbours: before this change the planner only reported
+such a conflict. A first version counted passes that were already close without any maneuver (planes of a shell cross
+at the same altitude), rejected both directions and moved 7 other satellites for nothing; fixed.
+
+Not yet checked: that the satellites that joined come back to their slots as the cluster does (the return uses the
+same mechanism, but it was not measured); several objects at once; refusal by the other manager.

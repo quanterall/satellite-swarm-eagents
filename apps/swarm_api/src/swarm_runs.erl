@@ -56,6 +56,10 @@ scenarios() ->
     SK = #{station_keeping => #{default => false, values => [true, false],
                                 description => <<"each plane holds its provisioned altitude within 0.5 km: the satellites' "
                                                  "station-keeping procedure, through the Safety Validator">>},
+           navigation => #{default => <<"exact">>, values => [<<"exact">>, <<"dgnss">>, <<"gnss">>],
+                           description => <<"what the managers know of the satellites' states: exact, or with "
+                                            "navigation errors (synthetic; dgnss relative 0.1 m and 0.1 mm/s, gnss "
+                                            "relative 1 m and 1 mm/s); the report measures the true states">>},
            perturbations => #{default => <<"none">>, values => [<<"none">>, <<"j2">>, <<"j2_drag">>],
                               description => <<"beyond two-body motion: the Earth's flattening (J2, secular) and "
                                                "atmospheric drag (exponential atmosphere; each satellite's ballistic "
@@ -81,17 +85,34 @@ scenarios() ->
                    objects => #{default => 1, min => 1, max => 6},
                    warning_h => #{default => 24, min => 1, max => 48},
                    miss0_m => #{default => 200.0, min => 10.0, max => 5000.0},
-                   target_m => #{default => 2000.0, min => 500.0, max => 10000.0}})},
+                   target_m => #{default => 2000.0, min => 500.0, max => 10000.0},
+                   neighbours => #{default => <<"none">>, values => [<<"none">>, <<"behind">>, <<"ahead">>, <<"both">>],
+                                   description => <<"satellites on each threatened satellite's own orbit, neighbour_km "
+                                                    "along the track: an escape drifts the satellite along its orbit, so "
+                                                    "the maneuver must not bring it close to them (coordination between "
+                                                    "clusters); one in the way of every escape joins it">>},
+                   neighbour_km => #{default => 3.5, min => 2.0, max => 50.0},
+                   object_sigma_m => #{default => 0.0, min => 0.0, max => 5000.0,
+                                       description => <<"how well the objects' orbits are known (1-sigma along the track; "
+                                                        "0.2 of it radially, 0.4 across): the engine screens and plans with a "
+                                                        "catalogued orbit with such an error; 0: exact">>},
+                   decision => #{default => <<"miss">>, values => [<<"miss">>, <<"probability">>],
+                                 description => <<"maneuver when the predicted miss is below target_m, or when the "
+                                                  "collision probability is above pc_threshold">>},
+                   pc_threshold => #{default => 1.0e-4, min => 1.0e-8, max => 1.0e-2},
+                   hard_body_m => #{default => 10.0, min => 1.0, max => 100.0,
+                                    description => <<"the two bodies' combined radius">>}})},
      #{scenario_id => <<"formation">>,
        description => <<"The constellation, and formations of satellites keeping relative orbits around a reference "
                         "satellite (helices: radial and cross-track motions a quarter orbit apart), each in a plane of its "
                         "own at 600 km, independent of the management clusters. Once an orbit the formation's manager "
                         "corrects every member with along-track and normal burns, through the Safety Validator.">>,
-       params => #{population => #{default => 1000, min => 10, max => Max},
+       params => maps:merge(Owners, #{population => #{default => 1000, min => 10, max => Max},
                    rate => #{default => 60, min => 1, max => 3600, unit => <<"simulation seconds per wall second">>},
                    planes_per_shell => #{default => 72, min => 1, max => 72},
                    alt_jitter_km => #{default => 0.0, min => 0.0, max => 20.0},
                    perturbations => maps:get(perturbations, SK),
+                   navigation => maps:get(navigation, SK),
                    formations => #{default => 1, min => 1, max => 200},
                    members => #{default => 9, min => 2, max => 20},
                    shape => #{default => <<"line">>, values => [<<"line">>, <<"ring">>]},
@@ -110,7 +131,7 @@ scenarios() ->
                    reshape_to => #{default => <<"ring">>, values => [<<"line">>, <<"ring">>]},
                    reshape_orbits => #{default => 36, min => 6, max => 200,
                                        description => <<"how long the change takes (shorter ones need longer burns "
-                                                        "than the safety rules allow, or come too close)">>}}}].
+                                                        "than the safety rules allow, or come too close)">>}})}].
 
 %% -- gen_server ------------------------------------------------------------------
 
@@ -161,7 +182,12 @@ handle_call({control, Id, Op}, _From, #{run := #{run_id := Id, state := St} = Ru
             ok = swarm_conj:freeze(),
             ok = swarm_formations:freeze(),
             Stopped = Run#{state := stopped, stopped_wall => iso_now(), sim_time_ns => last_sim(S1)},
-            _ = catch swarm_run_store:save(Stopped, parts(Stopped, S1)),
+            %% marked stored once its files are written: without it, a stopped run read from
+            %% memory after the next run started answered 410 not_kept until a restart
+            Kept = case catch swarm_run_store:save(Stopped, parts(Stopped, S1)) of
+                       ok -> Stopped#{stored => true};
+                       _ -> Stopped
+                   end,
             %% an owner agent's command still waiting when the run stops is withdrawn
             _ = swarm_api_app:eagent() andalso
                 [catch eagent_approvals:decide(maps:get(id, A), reject, <<"operator">>, <<"run stopped">>)
@@ -169,7 +195,7 @@ handle_call({control, Id, Op}, _From, #{run := #{run_id := Id, state := St} = Ru
             _ = catch swarm_clock:stop(),
             swarm_events:emit(run_stopped, info, [Id], #{}),
             _ = application:stop(swarm),
-            reply_state(Stopped, S1);
+            reply_state(Kept, S1);
         _ -> {reply, {error, 409, {not_allowed_in_state, St}}, S}
     end;
 handle_call({control, _, _}, _From, S) ->
@@ -185,7 +211,11 @@ handle_call(list, _From, #{run := R, history := H} = S) ->
 handle_call({get, Id}, _From, #{run := R, history := H} = S) ->
     {reply, case [X || #{run_id := I} = X <- [R | H], X =/= undefined, I =:= Id] of
                 [X | _] -> {ok, X};
-                [] -> not_found
+                %% older than the runs kept in memory (the last 20): from the files
+                [] -> case [X || #{run_id := I} = X <- swarm_run_store:list(), I =:= Id] of
+                          [X | _] -> {ok, X};
+                          [] -> not_found
+                      end
             end, S};
 handle_call(current, _From, #{run := R} = S) -> {reply, R, S};
 handle_call(series, _From, #{series := Se} = S) -> {reply, lists:reverse(Se), S}.
@@ -239,6 +269,7 @@ provision(Id, Scenario, #{population := N, rate := Rate, planes_per_shell := Pl,
         Eagent = maps:get(owners, P, <<"light">>) =:= <<"eagent">>,
         application:set_env(swarm, eagent_owners, Eagent),
         application:set_env(swarm, perturbations, binary_to_atom(maps:get(perturbations, P, <<"none">>))),
+        application:set_env(swarm, navigation, binary_to_atom(maps:get(navigation, P, <<"exact">>))),
         case Eagent of
             true -> application:set_env(swarm, eagent_device_api, <<"http://127.0.0.1:18492/sats">>);
             false -> application:unset_env(swarm, eagent_device_api)
@@ -262,12 +293,20 @@ provision(Id, Scenario, #{population := N, rate := Rate, planes_per_shell := Pl,
                                                 relocate_orbits => maps:get(relocate_orbits, P),
                                                 reshape_at_s => maps:get(reshape_at_s, P),
                                                 reshape_to => binary_to_atom(maps:get(reshape_to, P)),
-                                                reshape_orbits => maps:get(reshape_orbits, P)}),
+                                                reshape_orbits => maps:get(reshape_orbits, P),
+                                                owners => maps:get(owners, P, <<"light">>),
+                                                approve_after_s => maps:get(approve_after_s, P, 120)}),
         _ = Scenario =:= <<"collision">> andalso
             ok =:= swarm_conj:configure(#{run_id => Id, objects => maps:get(objects, P), warning_h => maps:get(warning_h, P),
                                           miss0_m => maps:get(miss0_m, P), target_m => maps:get(target_m, P),
                                           owners => maps:get(owners, P, <<"light">>),
-                                          approve_after_s => maps:get(approve_after_s, P, 120)}),
+                                          approve_after_s => maps:get(approve_after_s, P, 120),
+                                          neighbours => binary_to_atom(maps:get(neighbours, P, <<"none">>)),
+                                          neighbour_km => float(maps:get(neighbour_km, P, 3.5)),
+                                          object_sigma_m => float(maps:get(object_sigma_m, P, 0.0)),
+                                          decision => binary_to_atom(maps:get(decision, P, <<"miss">>)),
+                                          pc_threshold => float(maps:get(pc_threshold, P, 1.0e-4)),
+                                          hard_body_m => float(maps:get(hard_body_m, P, 10.0))}),
         ok = swarm_clock:run(),
         {ok, #{population_active => maps:get(satellites, Prov), provision_ms => erlang:monotonic_time(millisecond) - T0,
                memory_before_bytes => M0, acceleration_factor => Rate}}
@@ -459,9 +498,12 @@ reply_state(Run, S) ->
 archive(#{run := undefined, history := H}) -> H;
 archive(#{run := R, history := H}) -> lists:sublist([R | H], 20).
 
-public(R) -> maps:with([run_id, scenario_id, state, created_wall, population_target, population_active,
-                        config_hash, acceleration_factor, error, stopped_wall, stored, seed, sim_time_ns],
-                       R#{mode => accelerated}).
+public(R) -> maps:merge(maps:with([run_id, scenario_id, state, created_wall, population_target, population_active,
+                                   config_hash, acceleration_factor, error, stopped_wall, stored, seed, sim_time_ns],
+                                  R#{mode => accelerated}),
+                        %% the physics and the navigation, for a list (not only in each report)
+                        maps:with([perturbations, navigation], maps:merge(#{perturbations => <<"none">>, navigation => <<"exact">>},
+                                                                          maps:get(params, R, #{})))).
 
 last_sim(#{series := [#{t_sim_ns := T} | _]}) -> T;
 last_sim(_) -> null.

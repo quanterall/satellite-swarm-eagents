@@ -35,22 +35,30 @@ Spark.
   satellites' actual orbits: a 200 m pass becomes 2,000 m, every burn through the Safety Validator, failures
   (failed thruster, low battery, rejected or late approval) end escalated, not hidden
   ([avoidance](docs/results/phase3-collision-avoidance.md), with eagent owners and approvals:
-  [collision-eagent](docs/results/phase3-collision-eagent.md)).
+  [collision-eagent](docs/results/phase3-collision-eagent.md)). The escape may not create a new close approach with
+  other satellites: the cheapest that does not is taken, or the satellites in the way join it. With uncertain debris
+  orbits each pass has a **collision probability**, and avoidance can decide by it
+  ([probability](docs/results/phase3-collision-probability.md)).
 
 - **Formation flying:** a formation independent of the management cluster; members keep relative orbits (helices)
   around a reference satellite, every burn through the Safety Validator. Without perturbations ten satellites stay
   within about 1 m for 24 simulated hours; a thruster misfire on one is detected and corrected. In the engine (scenario
   `formation`) up to 100 formations of 10 at once, the manager's work growing linearly; a formation **relocates** along
-  its orbit as one (5 km in 24 orbits) or **changes shape** (line → ring in 36 orbits, after a separation check)
+  its orbit as one (5 km in 24 orbits) or **changes shape** (line → ring in 36 orbits); the manager holds any burn
+  that would bring two members within 100 m. With eagent owners each member's owner watches its place in the
+  formation, and a move of the whole formation needs every owner's consent, through eagent's approvals
   ([formation](docs/results/phase4-formation.md)).
+- **Navigation uncertainty:** the managers can plan from measured states with GNSS-like errors; each member's relative
+  orbit is estimated with the simulation's own physics, and formations stay within 30 m under J2 and drag
+  ([navigation](docs/results/phase6-navigation.md)).
 - **Perturbations:** the Earth's flattening (J2, secular) and atmospheric drag, a run parameter (default off). Under
   both, formations stay within 30 m (worst about 20 m) and collision avoidance still passes
   ([perturbations](docs/results/phase5-perturbations.md)).
 
 **Not demonstrated:** one million fully operational satellite agents; more than one node; 100,000 satellites with
-every Phase 2 subsystem (the gate has not run); real eagent owners beyond 20,000; collision avoidance under position
-uncertainty; formations with navigation errors (the managers read exact states); short-period and higher gravity
-terms. [docs/STATUS.md](docs/STATUS.md) lists every requirement as implemented, partial or not yet.
+every Phase 2 subsystem (the gate has not run); real eagent owners beyond 20,000; the real model with formation
+owners (a scripted stand-in so far); a covariance that grows with time to the encounter; short-period and higher
+gravity terms. [docs/STATUS.md](docs/STATUS.md) lists every requirement as implemented, partial or not yet.
 
 ## Running it
 

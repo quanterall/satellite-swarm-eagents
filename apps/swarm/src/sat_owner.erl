@@ -299,14 +299,20 @@ valid_critical(#sat{pos_m = P, vel_mps = V, propellant_kg = Prop}) ->
 finite3({X, Y, Z}) -> is_float(X) andalso is_float(Y) andalso is_float(Z);
 finite3(_) -> false.
 
-%% The summary its cluster manager aggregates (§14.3 TelemetrySummary).
-report(#sat{cluster_mgr = undefined}) -> ok;
-report(#sat{cluster_mgr = M, id = Id, sim_ns = T} = S) ->
-    Alt = altitude_km(S),
-    %% with eagent owners: the readings go to the satellite's eagent instance too
+owner_readings(#sat{id = Id} = S, Alt) ->
     _ = swarm_eagent:enabled() andalso
         swarm_eagent:readings(Id, #{<<"altitude_km">> => Alt, <<"battery_wh">> => S#sat.battery_wh,
                                     <<"temp_k">> => S#sat.temp_k, <<"propellant_kg">> => S#sat.propellant_kg}),
+    ok.
+
+%% The summary its cluster manager aggregates (§14.3 TelemetrySummary).
+%% With eagent owners the readings go to the satellite's eagent instance, whether or
+%% not it has a cluster manager (a formation's satellites have none: without this
+%% their owners had no readings at all).
+report(#sat{cluster_mgr = undefined} = S) -> owner_readings(S, altitude_km(S));
+report(#sat{cluster_mgr = M, id = Id, sim_ns = T} = S) ->
+    Alt = altitude_km(S),
+    owner_readings(S, Alt),
     L = S#sat.lifecycle,
     Agg = #{n => 1, active => one(L =:= active), degraded => one(L =:= degraded),
             safe_hold => one(L =:= safe_hold), other => one(not lists:member(L, [active, degraded, safe_hold])),

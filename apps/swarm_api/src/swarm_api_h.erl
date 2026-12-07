@@ -101,19 +101,25 @@ run_get([<<"conjunctions">>], _, R) ->
                   || #{id := I, epoch_ns := Ep, pos_m := R0, vel_mps := V0, target := T} <- conj(objects, 0)],
       risk_classes => #{high => <<"miss below target_m">>, medium => <<"below 2 x target_m">>, low => <<"otherwise">>}};
 run_get([<<"metrics">>], _, R) -> metrics(cowboy_req:parse_qs(R));
-run_get([<<"formations">>], Run, _) ->
+run_get([<<"formations">>], Run, R) ->
     Stored = fun(Id) -> case swarm_run_store:read(Id, formations) of {ok, L} -> L; _ -> [] end end,
-    #{formations => case ctx() of
-                        {stored, Id} -> Stored(Id);
-                        _ -> case swarm_formations:list() of [] -> Stored(maps:get(run_id, Run)); L -> L end
-                    end,
+    All = case ctx() of
+              {stored, Id} -> Stored(Id);
+              _ -> case swarm_formations:list() of [] -> Stored(maps:get(run_id, Run)); L -> L end
+          end,
+    %% ?formation=<id>: that one only
+    Only = proplists:get_value(<<"formation">>, cowboy_req:parse_qs(R)),
+    #{formations => [F || F <- All, Only =:= undefined orelse maps:get(formation_id, F, maps:get(<<"formation_id">>, F, null)) =:= Only],
       off_threshold_m => 30.0,
       %% the formation manager's own work: wall time per planning and per sampling round
       manager => case ctx() of
                      live -> case catch swarm_formations:summary() of
-                                 #{stats := #{plan_ms := Pm, plans := Pn, sample_ms := Sm, samples := Sn}} ->
-                                     #{plans => Pn, plan_ms_per_formation => case Pn of 0 -> null; _ -> Pm / Pn end,
-                                       samples => Sn, sample_ms_per_round => case Sn of 0 -> null; _ -> Sm / Sn end};
+                                 #{stats := #{plan_ms := Pm, plans := Pn, sample_ms := Sm, samples := Sn} = Sx} ->
+                                     maps:merge(maps:with([nav_pos_rms_m, nav_vel_rms_mmps, nav_pos_max_m, nav_vel_max_mmps,
+                                                           nav_estimates, nav_fit_used, nav_fit_rejected, nav_fit_short,
+                                                           nav_res_max_m], Sx),
+                                                #{plans => Pn, plan_ms_per_formation => case Pn of 0 -> null; _ -> Pm / Pn end,
+                                                  samples => Sn, sample_ms_per_round => case Sn of 0 -> null; _ -> Sm / Sn end});
                                  _ -> null
                              end;
                      _ -> null
@@ -482,12 +488,27 @@ evaluate(Run, Series) ->
     Conj = case maps:get(scenario_id, Run) of
         <<"collision">> ->
             T = maps:get(target_m, P),
-            Threats = [E || #{miss_at_detection_m := M0} = E <- catch_list(fun() -> swarm_conj:events(0) end), M0 < T],
+            Evs = catch_list(fun() -> swarm_conj:events(0) end),
+            Prob = maps:get(decision, P, <<"miss">>) =:= <<"probability">>,
+            Thr = maps:get(pc_threshold, P, 1.0e-4),
+            Hbr = maps:get(hard_body_m, P, 10.0),
+            %% by probability: a threat is a pass whose probability was over the threshold
+            %% when it was detected, and it is kept when the probability is under it at the pass
+            Threats = case Prob of
+                          true -> [E || #{pc_at_detection := Pc0} = E <- Evs, is_number(Pc0), Pc0 > Thr];
+                          false -> [E || #{miss_at_detection_m := M0} = E <- Evs, M0 < T]
+                      end,
             _ = Run,
             Escalated = [maps:get(event_id, E) || #{response_status := escalated} = E <- Threats],
             Unresolved = [maps:get(event_id, E) || #{response_status := St} = E <- Threats, St =/= resolved, St =/= escalated],
             Passed = [E || E <- Threats, maps:get(passed, E, false)],
-            Short = [maps:get(event_id, E) || #{miss_distance_m := M} = E <- Passed, M < 0.95 * T],
+            Short = case Prob of
+                        true -> [maps:get(event_id, E) || #{pc := Pc} = E <- Passed, is_number(Pc), Pc > 1.5 * Thr];
+                        false -> [maps:get(event_id, E) || #{miss_distance_m := M} = E <- Passed, M < 0.95 * T]
+                    end,
+            %% judged with the objects' true orbits: no pass within the two bodies' radius
+            Hits = [maps:get(event_id, E) || #{true_miss_m := Tm} = E <- Evs, maps:get(passed, E, false),
+                                             is_number(Tm), Tm < Hbr],
             [crit(conjunctions_found, Threats =/= [], #{below_target => length(Threats)}),
              case {Escalated, Unresolved} of
                  {[], []} -> crit(conjunctions_resolved, true, #{resolved => length(Threats)});
@@ -498,7 +519,8 @@ evaluate(Run, Series) ->
                  true -> crit(misses_kept, Short =:= [], #{passed => length(Passed), short_of_95pct => Short, target_m => T});
                  false -> #{criterion => misses_kept, result => pending,
                             detail => #{passed => length(Passed), total => length(Threats), short_of_95pct => Short}}
-             end];
+             end,
+             crit(no_collision, Hits =:= [], #{true_passes_within_hard_body => Hits, hard_body_m => Hbr})];
         <<"formation">> ->
             Fs = catch_list(fun() -> swarm_formations:list() end),
             Errs = [E || #{members := Ms} <- Fs, #{error_m := E} <- Ms, is_number(E)],

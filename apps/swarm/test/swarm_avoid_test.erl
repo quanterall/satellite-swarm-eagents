@@ -63,3 +63,51 @@ too_little_warning_test() ->
     ?assertMatch({error, {no_safe_maneuver, _}},
                  swarm_avoid:plan(#{sats => [{<<"s">>, sat_state(Sat)}], object => Obj, tca_s => 600.0,
                                     target_m => 50000.0, horizon_s => 1200.0, step_s => 30.0})).
+
+%% coordination between clusters. The object here has about the satellite's period, so
+%% only a prograde maneuver clears it (retrograde meets it on an earlier orbit). A
+%% neighbour on the same orbit 4 km behind, where the maneuver drifts the satellite:
+%% known only by its position, the conflict is reported; given with its full state, it
+%% joins the maneuver (the same burn at the same moment) and nobody comes close
+neighbour({R, V}, Side, Km) ->
+    {ok, Rn, Vn, _} = swarm_orbit:propagate(R, V, Side * Km * 1000 / swarm_orbit:norm(V)),
+    {Rn, Vn}.
+
+coordination_test_() ->
+    {timeout, 120, fun() ->
+        {Sat, Obj} = encounter(86400.0, 200.0, 0.9),
+        Req = #{sats => [{<<"s">>, sat_state(Sat)}], object => Obj, tca_s => 86400.0,
+                target_m => 2000.0, horizon_s => 90000.0, step_s => 60.0},
+        {ok, #{direction := prograde, new_conjunctions := []}} = swarm_avoid:plan(Req),
+        {Rn, Vn} = neighbour(Sat, -1, 4.0),
+        {ok, #{direction := prograde, new_conjunctions := [#{other := <<"n">>, miss_m := M}], yield := []}} =
+            swarm_avoid:plan(Req#{others => [{<<"n">>, Rn, Vn}]}),
+        ?assert(M < 2000.0),
+        %% a neighbour ahead is not in the way and does not join
+        {Ra, Va} = neighbour(Sat, 1, 4.0),
+        {ok, #{new_conjunctions := [], yield := Y, predicted := [#{miss_after_m := A}]}} =
+            swarm_avoid:plan(Req#{others => [{<<"n">>, sat_state({Rn, Vn})}, {<<"a">>, sat_state({Ra, Va})}]}),
+        ?assertEqual([<<"n">>], [I || #{sat := I} <- Y]),
+        ?assert(A >= 2000.0)
+    end}.
+
+%% with two possible maneuvers, the one that creates no new conjunction is taken
+alternative_test_() ->
+    {timeout, 120, fun() ->
+        %% a crossing object a day ahead on a faster orbit (no pass every orbit): both
+        %% directions clear it
+        {R, V} = swarm_orbit:circular(550000.0, 0.9, 0.3, 1.0),
+        {ok, Rt, Vt, _} = swarm_orbit:propagate(R, V, 86400.0),
+        U = swarm_orbit:unit(Rt),
+        Ro = swarm_orbit:add(Rt, swarm_orbit:scale(200.0, U)),
+        Vo = swarm_orbit:scale(1.015, rotate(Vt, U, 0.9)),
+        {ok, Ro0, Vo0, _} = swarm_orbit:propagate(Ro, Vo, -86400.0),
+        Req = #{sats => [{<<"s">>, sat_state({R, V})}], object => {Ro0, Vo0}, tca_s => 86400.0,
+                target_m => 2000.0, horizon_s => 90000.0, step_s => 60.0},
+        {ok, #{direction := Dir1}} = swarm_avoid:plan(Req),
+        Side = case Dir1 of prograde -> -1; retrograde -> 1 end,
+        {Rn, Vn} = neighbour({R, V}, Side, 4.0),
+        {ok, #{direction := Dir2, new_conjunctions := [], yield := [], rejected := [#{direction := Dir1}]}} =
+            swarm_avoid:plan(Req#{others => [{<<"n">>, Rn, Vn}]}),
+        ?assertNotEqual(Dir1, Dir2)
+    end}.

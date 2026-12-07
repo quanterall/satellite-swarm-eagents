@@ -1,6 +1,6 @@
 {application, swarm,
  [{description, "satellite-swarm-eagents: one light owner process per simulated satellite"},
-  {vsn, "0.2.0"},
+  {vsn, "0.3.0"},
   {registered, [swarm_sup]},
   {mod, {swarm_app, []}},
   {applications, [kernel, stdlib, crypto]},

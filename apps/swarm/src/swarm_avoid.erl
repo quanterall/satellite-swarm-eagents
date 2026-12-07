@@ -6,8 +6,14 @@
 %% plan(#{sats, object, tca_s, target_m, horizon_s, step_s, others}) with
 %%   sats     [{Id, #{pos_m, vel_mps, mass_kg, propellant_kg, thrust_n, isp_s}}]  the cluster, now
 %%   object   {R, V} now
-%%   others   [{Id, R, V}] satellites near the cluster (its plane), now: the plan
-%%            must not bring the cluster close to them
+%%   others   satellites near the cluster, now: [{Id, R, V}] or [{Id, State}] (as sats).
+%%            The plan must not bring the cluster within target_m of them
+%%            (coordination between clusters): of the maneuvers that clear the object
+%%            the cheapest that creates no new conjunction is taken. When every one
+%%            would, the cheapest is taken and the neighbours it would come close to
+%%            (those given with a full state) join it: the same burn at the same
+%%            moment, so the cluster and they move together (`yield`); the plan is
+%%            checked again with them moved.
 %% Every satellite of the cluster burns the same delta-v along its velocity
 %% (prograde or retrograde), starting now, so all change their period alike and
 %% keep their spacing. In low orbit the along-track drift grows about
@@ -51,8 +57,31 @@ plan(#{sats := Sats, object := Obj, tca_s := Tca, target_m := Target, horizon_s 
             Best = lists:max([{MissAfter(Dir, MaxDv), Dir} || Dir <- [prograde, retrograde]]),
             {error, {no_safe_maneuver, #{best_miss_m => element(1, Best), direction => element(2, Best),
                                          max_dv_mps => MaxDv, tca_s => Tca}}};
-        [{Dv, Dir} | _] ->
-            Moved = [{Id, predict(S, Dir, Dv, Step, Delay)} || {Id, S} <- Sats],
+        Cands ->
+            Moved0 = fun(Dir0, Dv0) -> [{Id, predict(S, Dir0, Dv0, Step, Delay)} || {Id, S} <- Sats] end,
+            OthersRV = [other_rv(O) || O <- Others],
+            %% passes already below the target without any maneuver are not the
+            %% maneuver's doing (the screening's business): only those it creates count
+            Already = already_close(Sats, OthersRV, H, Target, Step),
+            Checked = [{Dv0, Dir0, new_conjunctions(Moved0(Dir0, Dv0), OthersRV, H, Target, Step, Already)}
+                       || {Dv0, Dir0} <- Cands],
+            {Dv, Dir, Yield, Rejected} =
+                case [C || {_, _, []} = C <- Checked] of
+                    [{Dv1, Dir1, []} | _] -> {Dv1, Dir1, [], [#{direction => D2, dv_mps => V2, conflicts => C2}
+                                                              || {V2, D2, C2} <- Checked, C2 =/= []]};
+                    [] ->
+                        [{Dv1, Dir1, Conf} | _] = Checked,
+                        Full = maps:from_list([{Id, St} || {Id, St} <- Others, is_map(St)]),
+                        {Dv1, Dir1, lists:usort([O || #{other := O} <- Conf, is_map_key(O, Full)]),
+                         [#{direction => D2, dv_mps => V2, conflicts => C2} || {V2, D2, C2} <- Checked]}
+                end,
+            Moved = Moved0(Dir, Dv),
+            %% the neighbours that join, moved the same way: are they clear of the cluster now?
+            YieldStates = [{Id, St} || {Id, St} <- Others, is_map(St), lists:member(Id, Yield)],
+            MovedOthers = [{Id, R1, V1} || {Id, St} <- YieldStates,
+                                           {D, {R0, V0}} <- [predict(St, Dir, Dv, Step, Delay)],
+                                           {ok, R1, V1, _} <- [swarm_orbit:propagate(R0, V0, -D)]]
+                          ++ [O || {Id, _, _} = O <- OthersRV, not lists:member(Id, Yield)],
             {ok, #{direction => Dir, dv_mps => Dv, tca_s => Tca, target_m => Target, delay_s => Delay,
                    burns => [#{sat => Id, duration_s => burn_s(S, Dv)} || {Id, S} <- Sats],
                    propellant_kg => [#{sat => Id, kg => propellant(S, Dv)} || {Id, S} <- Sats],
@@ -60,7 +89,9 @@ plan(#{sats := Sats, object := Obj, tca_s := Tca, target_m := Target, horizon_s 
                                  || {{Id, S}, {Id, B}} <- lists:zip(Sats, Before)],
                    cluster_min_distance_before_m => cluster_min([{Id, 0.0, rv(S)} || {Id, S} <- Sats], H, Step),
                    cluster_min_distance_after_m => cluster_min(Moved, H, Step),
-                   new_conjunctions => new_conjunctions(Moved, Others, H, Target, Step)}}
+                   new_conjunctions => new_conjunctions(Moved, MovedOthers, H, Target, Step, Already),
+                   yield => [#{sat => Id, duration_s => burn_s(St, Dv)} || {Id, St} <- YieldStates],
+                   rejected => Rejected}}
     end.
 
 %% The least dv in (0, MaxDv] with F(dv) >= Target: doubling, then bisection.
@@ -127,10 +158,19 @@ dist({_, Da, {Ra, Va}}, {_, Db, {Rb, Vb}}, T) ->
     {ok, B, _, _} = swarm_orbit:propagate(Rb, Vb, T - Db),
     swarm_orbit:norm(swarm_orbit:sub(A, B)).
 
-%% Satellites near the cluster that the moved cluster would pass within Target of.
-new_conjunctions(Moved, Others, H, Target, Step) ->
+other_rv({Id, R, V}) -> {Id, R, V};
+other_rv({Id, #{pos_m := R, vel_mps := V}}) -> {Id, R, V}.
+
+%% the pairs {Sat, Other} already passing within Target with no maneuver
+already_close(Sats, Others, H, Target, Step) ->
+    [{Id, O} || {Id, S} <- Sats, {O, Ro, Vo} <- Others,
+                maps:get(miss_m, swarm_conjunction:closest(rv(S), {Ro, Vo}, 0.0, H, Step)) < Target].
+
+%% Satellites near the cluster that the moved cluster would pass within Target of,
+%% where it would not have without the maneuver.
+new_conjunctions(Moved, Others, H, Target, Step, Already) ->
     [#{sat => Id, other => O, miss_m => M, tca_s => D + Tc}
-     || {Id, {D, RV}} <- Moved, {O, Ro, Vo} <- Others,
+     || {Id, {D, RV}} <- Moved, {O, Ro, Vo} <- Others, not lists:member({Id, O}, Already),
         {ok, Ro1, Vo1, _} <- [swarm_orbit:propagate(Ro, Vo, D)],
         #{miss_m := M, tca_s := Tc} <- [swarm_conjunction:closest(RV, {Ro1, Vo1}, 0.0, max(Step, H - D), Step)],
         M < Target].
