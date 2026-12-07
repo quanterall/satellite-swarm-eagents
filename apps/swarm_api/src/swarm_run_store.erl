@@ -11,7 +11,7 @@
 -module(swarm_run_store).
 -export([dir/0, save/2, list/0, read/2]).
 
--define(PARTS, [report, series, sats, events, conjunctions]).
+-define(PARTS, [report, series, sats, events, conjunctions, formations]).
 
 dir() ->
     case os:getenv("SWARM_API_DATA_DIR") of

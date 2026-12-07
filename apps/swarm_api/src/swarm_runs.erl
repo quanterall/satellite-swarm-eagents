@@ -55,7 +55,11 @@ scenarios() ->
     end,
     SK = #{station_keeping => #{default => false, values => [true, false],
                                 description => <<"each plane holds its provisioned altitude within 0.5 km: the satellites' "
-                                                 "station-keeping procedure, through the Safety Validator">>}},
+                                                 "station-keeping procedure, through the Safety Validator">>},
+           perturbations => #{default => <<"none">>, values => [<<"none">>, <<"j2">>, <<"j2_drag">>],
+                              description => <<"beyond two-body motion: the Earth's flattening (J2, secular) and "
+                                               "atmospheric drag (exponential atmosphere; each satellite's ballistic "
+                                               "coefficient within +-10%)">>}},
     [#{scenario_id => <<"constellation">>,
        description => <<"The constellation in its shells, planes and clusters of 10, one owner per satellite, "
                         "the clock at `rate` times wall time: orbits, power, thermal, alerts.">>,
@@ -77,7 +81,36 @@ scenarios() ->
                    objects => #{default => 1, min => 1, max => 6},
                    warning_h => #{default => 24, min => 1, max => 48},
                    miss0_m => #{default => 200.0, min => 10.0, max => 5000.0},
-                   target_m => #{default => 2000.0, min => 500.0, max => 10000.0}})}].
+                   target_m => #{default => 2000.0, min => 500.0, max => 10000.0}})},
+     #{scenario_id => <<"formation">>,
+       description => <<"The constellation, and formations of satellites keeping relative orbits around a reference "
+                        "satellite (helices: radial and cross-track motions a quarter orbit apart), each in a plane of its "
+                        "own at 600 km, independent of the management clusters. Once an orbit the formation's manager "
+                        "corrects every member with along-track and normal burns, through the Safety Validator.">>,
+       params => #{population => #{default => 1000, min => 10, max => Max},
+                   rate => #{default => 60, min => 1, max => 3600, unit => <<"simulation seconds per wall second">>},
+                   planes_per_shell => #{default => 72, min => 1, max => 72},
+                   alt_jitter_km => #{default => 0.0, min => 0.0, max => 20.0},
+                   perturbations => maps:get(perturbations, SK),
+                   formations => #{default => 1, min => 1, max => 200},
+                   members => #{default => 9, min => 2, max => 20},
+                   shape => #{default => <<"line">>, values => [<<"line">>, <<"ring">>]},
+                   disturbance => #{default => true, values => [true, false],
+                                    description => <<"a thruster misfire on one member of the first formation, two orbits in">>},
+                   relocate_at_s => #{default => 0, min => 0, max => 31536000,
+                                      description => <<"simulated seconds after the start when every formation moves "
+                                                       "along its orbit; 0: never">>},
+                   relocate_km => #{default => 5.0, min => -50.0, max => 50.0,
+                                    description => <<"how far, along the track (+ ahead)">>},
+                   relocate_orbits => #{default => 24, min => 4, max => 200,
+                                        description => <<"how long the move takes">>},
+                   reshape_at_s => #{default => 0, min => 0, max => 31536000,
+                                     description => <<"simulated seconds after the start when every formation changes "
+                                                      "shape; 0: never">>},
+                   reshape_to => #{default => <<"ring">>, values => [<<"line">>, <<"ring">>]},
+                   reshape_orbits => #{default => 36, min => 6, max => 200,
+                                       description => <<"how long the change takes (shorter ones need longer burns "
+                                                        "than the safety rules allow, or come too close)">>}}}].
 
 %% -- gen_server ------------------------------------------------------------------
 
@@ -111,6 +144,7 @@ handle_call({start, Body}, _From, S) ->
                     swarm_events:clear(),
                     Self = self(),
                     ok = swarm_conj:reset(),
+                    ok = swarm_formations:reset(),
                     W = spawn_link(fun() -> Self ! {provisioned, Id, provision(Id, Scenario, P)} end),
                     {reply, {ok, Run}, S#{run := Run, history := archive(S), series := [], worker := W,
                                           counts := #{}, seq => 0, base := #{}}}
@@ -125,6 +159,7 @@ handle_call({control, Id, Op}, _From, #{run := #{run_id := Id, state := St} = Ru
             S1 = sample(S),
             _ = catch swarm_clock:pause(),
             ok = swarm_conj:freeze(),
+            ok = swarm_formations:freeze(),
             Stopped = Run#{state := stopped, stopped_wall => iso_now(), sim_time_ns => last_sim(S1)},
             _ = catch swarm_run_store:save(Stopped, parts(Stopped, S1)),
             %% an owner agent's command still waiting when the run stops is withdrawn
@@ -171,6 +206,7 @@ parts(Run, #{series := Se}) ->
       series => Series,
       sats => ets:tab2list(?SATS),
       events => swarm_events:since(0, all, 1_000_000),
+      formations => catch_list(fun() -> swarm_formations:list() end),
       conjunctions => #{events => catch_list(fun() -> swarm_conj:events(0) end),
                         passes => catch_list(fun() -> swarm_conj:passes() end),
                         objects => catch_list(fun() -> swarm_conj:objects() end)}}.
@@ -202,6 +238,7 @@ provision(Id, Scenario, #{population := N, rate := Rate, planes_per_shell := Pl,
         _ = application:stop(swarm),
         Eagent = maps:get(owners, P, <<"light">>) =:= <<"eagent">>,
         application:set_env(swarm, eagent_owners, Eagent),
+        application:set_env(swarm, perturbations, binary_to_atom(maps:get(perturbations, P, <<"none">>))),
         case Eagent of
             true -> application:set_env(swarm, eagent_device_api, <<"http://127.0.0.1:18492/sats">>);
             false -> application:unset_env(swarm, eagent_device_api)
@@ -215,6 +252,17 @@ provision(Id, Scenario, #{population := N, rate := Rate, planes_per_shell := Pl,
         unlink(C),
         {ok, _} = swarm_clock:step(1),
         _ = maps:get(station_keeping, P, false) =:= true andalso station_keeping(),
+        _ = Scenario =:= <<"formation">> andalso
+            ok =:= swarm_formations:configure(#{run_id => Id, formations => maps:get(formations, P),
+                                                members => maps:get(members, P),
+                                                shape => binary_to_atom(maps:get(shape, P)),
+                                                disturbance => maps:get(disturbance, P),
+                                                relocate_at_s => maps:get(relocate_at_s, P),
+                                                relocate_km => float(maps:get(relocate_km, P)),
+                                                relocate_orbits => maps:get(relocate_orbits, P),
+                                                reshape_at_s => maps:get(reshape_at_s, P),
+                                                reshape_to => binary_to_atom(maps:get(reshape_to, P)),
+                                                reshape_orbits => maps:get(reshape_orbits, P)}),
         _ = Scenario =:= <<"collision">> andalso
             ok =:= swarm_conj:configure(#{run_id => Id, objects => maps:get(objects, P), warning_h => maps:get(warning_h, P),
                                           miss0_m => maps:get(miss0_m, P), target_m => maps:get(target_m, P),
@@ -333,7 +381,7 @@ point(Run, Rows, Counts, Base, SampleMs, Se) ->
             false -> null
         end,
         events => swarm_events:count()},
-      Counts)).
+      maps:merge(formation_point(), Counts))).
 
 %% From the swarm's own metrics (swarm_metrics, sampled every second): what the
 %% contract's §17.2 names, where the engine measures it; nothing it does not
@@ -366,6 +414,15 @@ engine_metrics() ->
                         [Accept, Step, Mailbox, Util,
                          #{<<"reductions_per_s">> => maps:get(reductions_per_s, Node, null)},
                          maps:from_list([{<<"msgs_per_s.", (atom_to_binary(K))/binary>>, V} || {K, V} <- maps:to_list(Rates)])]);
+        _ -> #{}
+    end.
+
+%% the formations' errors and separation, in the series (scenario formation)
+formation_point() ->
+    case catch swarm_formations:summary() of
+        #{formations := N, max_error_m := E, min_separation_m := Sep, burns_accepted := B} when N > 0 ->
+            #{<<"formations.max_error_m">> => E, <<"formations.min_separation_m">> => Sep,
+              <<"formations.burns">> => B};
         _ -> #{}
     end.
 

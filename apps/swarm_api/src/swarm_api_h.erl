@@ -101,6 +101,23 @@ run_get([<<"conjunctions">>], _, R) ->
                   || #{id := I, epoch_ns := Ep, pos_m := R0, vel_mps := V0, target := T} <- conj(objects, 0)],
       risk_classes => #{high => <<"miss below target_m">>, medium => <<"below 2 x target_m">>, low => <<"otherwise">>}};
 run_get([<<"metrics">>], _, R) -> metrics(cowboy_req:parse_qs(R));
+run_get([<<"formations">>], Run, _) ->
+    Stored = fun(Id) -> case swarm_run_store:read(Id, formations) of {ok, L} -> L; _ -> [] end end,
+    #{formations => case ctx() of
+                        {stored, Id} -> Stored(Id);
+                        _ -> case swarm_formations:list() of [] -> Stored(maps:get(run_id, Run)); L -> L end
+                    end,
+      off_threshold_m => 30.0,
+      %% the formation manager's own work: wall time per planning and per sampling round
+      manager => case ctx() of
+                     live -> case catch swarm_formations:summary() of
+                                 #{stats := #{plan_ms := Pm, plans := Pn, sample_ms := Sm, samples := Sn}} ->
+                                     #{plans => Pn, plan_ms_per_formation => case Pn of 0 -> null; _ -> Pm / Pn end,
+                                       samples => Sn, sample_ms_per_round => case Sn of 0 -> null; _ -> Sm / Sn end};
+                                 _ -> null
+                             end;
+                     _ -> null
+                 end};
 run_get([<<"events">>], Run, R) -> events(Run, cowboy_req:parse_qs(R));
 run_get([<<"report">>], Run, _) ->
     case ctx() of
@@ -175,7 +192,7 @@ status(Run) ->
                             _ -> #{kind => light}
                         end,
         versions => #{build => build(), config_hash => maps:get(config_hash, Run),
-                      physics_model => maps:with([model, model_version, frame], swarm_physics:model()),
+                      physics_model => maps:with([model, model_version, frame, perturbations], swarm_physics:model()),
                       safety_policy => maps:get(version, swarm_safety:policy())}}).
 
 %% -- catalog -------------------------------------------------------------------------
@@ -190,17 +207,27 @@ catalog(Qs) ->
     Col = fun(F) -> [F(X) || X <- Rows] end,
     E = fun(K) -> Col(fun({_, _, El}) -> maps:get(K, El, null) end) end,
     #{epoch_ns => lists:max([0 | [T || {_, #{sim_ns := T}, _} <- Rows]]),
-      frame => swarm_orbit:frame(), mu_m3_s2 => swarm_orbit:mu(),
+      frame => swarm_physics:frame(), mu_m3_s2 => swarm_orbit:mu(),
       sat_id => Col(fun({Id, _, _}) -> Id end),
       shell => Col(fun({_, S, _}) -> maps:get(shell, S) end),
       plane => Col(fun({_, S, _}) -> maps:get(plane, S) end),
-      cluster => Col(fun({_, S, _}) -> maps:get(cluster_mgr, S) end),
+      %% a formation's satellites belong to no management cluster: their cluster is the
+      %% formation (a client groups by this column; null would not sort with ids)
+      cluster => Col(fun({Id, S, _}) -> case maps:get(cluster_mgr, S, undefined) of
+                                             undefined -> formation_of(Id);
+                                             C -> C
+                                         end end),
+      formation => Col(fun({Id, _, _}) -> formation_of(Id) end),
       epoch_ns_each => Col(fun({_, S, _}) -> maps:get(sim_ns, S) end),
       a_m => E(a_m), e => E(e), i_rad => E(i_rad), raan_rad => E(raan_rad), argp_rad => E(argp_rad), 'M_rad' => E(m_rad),
       lifecycle => Col(fun({_, S, _}) -> code(maps:get(lifecycle, S), ?LIFECYCLES) end),
       health => Col(fun({_, S, _}) -> code(health(maps:get(alerts, S)), ?HEALTH) end),
       codes => #{lifecycle => ?LIFECYCLES, health => ?HEALTH},
       total => length(All), offset => Offset}.
+
+%% the formation a satellite belongs to, from its id (form-NNN-...), else null
+formation_of(<<"form-", N:3/binary, "-", _/binary>>) -> <<"form-", N/binary>>;
+formation_of(_) -> null.
 
 el(#{pos_m := R, vel_mps := V}) ->
     case swarm_orbit:keplerian(R, V) of {ok, K} -> K; _ -> #{} end.
@@ -222,7 +249,7 @@ satellite(Sat, Run) ->
       identity => #{shell => maps:get(shell, S), plane => maps:get(plane, S), cluster => maps:get(cluster_mgr, S),
                     lifecycle => maps:get(lifecycle, S)},
       orbit => #{position_m => vec(maps:get(pos_m, S)), velocity_mps => vec(maps:get(vel_mps, S)),
-                 mass_kg => maps:get(mass_kg, S), elements => el(S), frame => swarm_orbit:frame()},
+                 mass_kg => maps:get(mass_kg, S), elements => el(S), frame => swarm_physics:frame()},
       propulsion => #{propellant_kg => maps:get(propellant_kg, S), thrust_N => maps:get(thrust_n, L),
                       isp_s => maps:get(isp_s, L), active_burn => burn(maps:get(active_burn, S, undefined))},
       power => #{battery_Wh => maps:get(battery_wh, S), capacity_Wh => maps:get(battery_capacity_wh, L)},
@@ -230,7 +257,34 @@ satellite(Sat, Run) ->
       health => #{alerts => maps:get(alerts, S), level => health(maps:get(alerts, S))},
       autonomy => #{objective => maps:get(objective, S, null)},
       control => #{manager_epoch => maps:get(manager_epoch, S, null), last_command => maps:get(last_command, S, null)},
-      owner_agent => owner_agent(Sat, Run)}.
+      owner_agent => owner_agent(Sat, Run),
+      formation => case ctx() of
+                       live when Live -> catch swarm_formations:of_sat(Sat);
+                       %% the current run, stopped: what the manager kept at the stop, or (after
+                       %% the engine restarted, the manager empty) the run's files
+                       live -> formation_group(Sat, case catch_list(fun() -> swarm_formations:list() end) of
+                                                        [] -> case swarm_run_store:read(maps:get(run_id, Run), formations) of
+                                                                  {ok, Fl} -> Fl; _ -> [] end;
+                                                        Fl -> Fl
+                                                    end);
+                       {stored, Id} -> formation_group(Sat, case swarm_run_store:read(Id, formations) of
+                                                                 {ok, Fl} -> Fl; _ -> [] end)
+                   end}.
+
+%% a satellite's formation group from the formations as listed (a stopped or stored run)
+formation_group(Sat, Fs) ->
+    G = fun(K, M) -> maps:get(K, M, maps:get(atom_to_binary(K), M, null)) end,
+    case [{F, Ms} || F <- Fs, is_map(F), Ms <- [G(members, F)], is_list(Ms),
+                     G(reference, F) =:= Sat orelse lists:any(fun(M) -> G(sat, M) =:= Sat end, Ms)] of
+        [{F, Ms} | _] ->
+            Ref = G(reference, F),
+            Mine = [M || M <- Ms, G(sat, M) =:= Sat],
+            #{formation_id => G(formation_id, F), role => case Ref of Sat -> chief; _ -> member end, reference => Ref,
+              target => case Mine of [M] -> maps:without([sat, error_m, propellant_used_g, <<"sat">>, <<"error_m">>,
+                                                          <<"propellant_used_g">>], M); _ -> null end,
+              error_m => case Mine of [M] -> G(error_m, M); _ -> null end};
+        [] -> null
+    end.
 
 %% the satellite's eagent instance, when the run has eagent owners
 owner_agent(Sat, Run) ->
@@ -416,7 +470,8 @@ evaluate(Run, Series) ->
     Lost = maps:get(failed, ByL, 0) + maps:get(disposed, ByL, 0),
     Rates = [R || #{sim_rate := R} <- Series, is_number(R)],
     Rate = maps:get(acceleration_factor, Run, maps:get(rate, P, null)),
-    Common = [crit(population_kept, Active =:= Target andalso Lost =:= 0,
+    %% no satellite lost (a formation run has the formations' satellites besides the target)
+    Common = [crit(population_kept, is_integer(Active) andalso Active >= Target andalso Lost =:= 0,
                    #{target => Target, active => Active, failed_or_disposed => Lost}),
               case length(Rates) >= 3 andalso is_number(Rate) of
                   false -> #{criterion => rate_held, result => pending, detail => #{why => <<"fewer than 3 samples">>}};
@@ -444,6 +499,15 @@ evaluate(Run, Series) ->
                  false -> #{criterion => misses_kept, result => pending,
                             detail => #{passed => length(Passed), total => length(Threats), short_of_95pct => Short}}
              end];
+        <<"formation">> ->
+            Fs = catch_list(fun() -> swarm_formations:list() end),
+            Errs = [E || #{members := Ms} <- Fs, #{error_m := E} <- Ms, is_number(E)],
+            Seps = [S || #{history := H} <- Fs, #{min_sep_m := S} <- H],
+            [crit(formations_kept, Errs =/= [] andalso lists:max(Errs) =< 30.0,
+                  #{formations => length(Fs), max_error_m => case Errs of [] -> null; _ -> lists:max(Errs) end,
+                    limit_m => 30.0}),
+             crit(separation_kept, Seps =/= [] andalso lists:min(Seps) >= 100.0,
+                  #{min_separation_m => case Seps of [] -> null; _ -> lists:min(Seps) end, limit_m => 100.0})];
         _ -> []
     end,
     Cs = Common ++ Conj,

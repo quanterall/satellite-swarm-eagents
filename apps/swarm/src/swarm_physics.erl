@@ -27,7 +27,7 @@
 %% up: status partial.
 -module(swarm_physics).
 
--export([advance/1, model/0]).
+-export([advance/1, model/0, frame/0]).
 
 -define(MODEL, <<"two-body+rk4-thrust+power-thermal">>).
 -define(VERSION, 2).          %% 2: power and thermal (swarm_power)
@@ -35,12 +35,33 @@
 -define(BURN_STEP_S, 1.0).
 -define(NS, 1_000_000_000).
 
-model() -> #{model => ?MODEL, model_version => ?VERSION, frame => swarm_orbit:frame(), g0 => ?G0}.
+%% The model as configured: with perturbations (swarm_perturb, app env perturbations)
+%% version 3 and their names; without, version 2 as before.
+model() ->
+    case swarm_perturb:enabled() of
+        none -> #{model => ?MODEL, model_version => ?VERSION, frame => frame(), g0 => ?G0, perturbations => none};
+        P -> #{model => <<"two-body+", (perturbation_name(P))/binary, "+rk4-thrust+power-thermal">>, model_version => 3,
+               frame => frame(), g0 => ?G0, perturbations => P}
+    end.
+
+%% The states' frame: Earth-centred inertial (J2000 axes); the name says "twobody"
+%% when no perturbation is on (as before), and not when one is.
+frame() ->
+    case swarm_perturb:enabled() of
+        none -> swarm_orbit:frame();
+        _ -> <<"ECI-J2000">>
+    end.
+
+perturbation_name(j2) -> <<"J2-secular">>;
+perturbation_name(j2_drag) -> <<"J2-secular+drag">>.
 
 advance(#{sat_id := Id, state_version := Ver, from_ns := From, to_ns := To, state := St} = Req)
   when is_integer(From), is_integer(To), To >= From ->
-    Base = #{model => ?MODEL, model_version => ?VERSION, sat_id => Id, input_state_version => Ver,
-             result_epoch_ns => To, frame => swarm_orbit:frame()},
+    #{model := Model, model_version := MV} = model(),
+    Base = #{model => Model, model_version => MV, sat_id => Id, input_state_version => Ver,
+             result_epoch_ns => To, frame => frame()},
+    %% the perturbations for this calculation's coasting (swarm_perturb)
+    put(swarm_perturb_ctx, {swarm_perturb:enabled(), Id}),
     case check_inputs(St, maps:get(burn, Req, undefined)) of
         ok -> run(From, To, St, Req, Base);
         {error, Why} -> Base#{status => failed, diagnostics => #{why => Why}}
@@ -112,8 +133,12 @@ segments(From, To, #{start_ns := S, end_ns := E} = B, St, D) ->
 
 coast(From, To, St, D) when To =< From -> {St, D};
 coast(From, To, #{pos_m := R, vel_mps := V} = St, D) ->
-    case swarm_orbit:propagate(R, V, (To - From) / ?NS) of
-        {ok, R1, V1, It} -> {St#{pos_m := R1, vel_mps := V1}, D#{kepler_iterations := maps:get(kepler_iterations, D) + It}};
+    Dt = (To - From) / ?NS,
+    case swarm_orbit:propagate(R, V, Dt) of
+        {ok, R1a, V1a, It} ->
+            {Mode, Id} = case get(swarm_perturb_ctx) of undefined -> {none, null}; C -> C end,
+            {R1, V1} = swarm_perturb:perturb(Mode, Id, {R, V}, {R1a, V1a}, Dt),
+            {St#{pos_m := R1, vel_mps := V1}, D#{kepler_iterations := maps:get(kepler_iterations, D) + It}};
         {error, Why} -> throw({failed, Why})
     end.
 
@@ -127,7 +152,7 @@ burn(From, To, #{thrust_n := T, isp_s := Isp, direction := Dir} = B, St, D) ->
             coast(From, To, St, D#{why := propellant_exhausted});
         false ->
             H = min(Dt, P / Mdot),                       %% the last step uses what is left
-            St1 = rk4(St, H, T, Mdot, Dir),
+            St1 = perturbed(St, rk4(St, H, T, Mdot, Dir), H),
             Next = From + round(H * ?NS),
             D1 = D#{rk4_steps := maps:get(rk4_steps, D) + 1, burn_s := maps:get(burn_s, D) + H},
             case H < Dt of
@@ -135,6 +160,14 @@ burn(From, To, #{thrust_n := T, isp_s := Isp, direction := Dir} = B, St, D) ->
                 false -> burn(Next, To, B, St1, D1)
             end
     end.
+
+%% A burn step perturbed as a coasting one is (swarm_perturb): without it a satellite
+%% would skip J2's advance along its orbit while it burns, some 8 km in a burn of 24
+%% minutes at 600 km.
+perturbed(#{pos_m := R0, vel_mps := V0}, #{pos_m := R1, vel_mps := V1} = St1, H) ->
+    {Mode, Id} = case get(swarm_perturb_ctx) of undefined -> {none, null}; C -> C end,
+    {R2, V2} = swarm_perturb:perturb(Mode, Id, {R0, V0}, {R1, V1}, H),
+    St1#{pos_m := R2, vel_mps := V2}.
 
 %% One RK4 step of y = (r, v, m) under gravity and thrust along Dir.
 rk4(#{pos_m := R, vel_mps := V, mass_kg := M, propellant_kg := P} = St, H, T, Mdot, Dir) ->

@@ -246,9 +246,13 @@ pass(Now, #{objects := Objs, events := Evs0, passes := Ps, cfg := Cfg} = S) ->
              events => maps:size(Evs3), wall_ms => erlang:monotonic_time(millisecond) - T0},
     S#{events := Evs3, passes := lists:sublist([Pass | Ps], ?KEEP_PASSES)}.
 
-at(#{pos_m := R, vel_mps := V, epoch_ns := E}, Now) ->
-    {ok, R1, V1, _} = swarm_orbit:propagate(R, V, (Now - E) / ?S),
-    {R1, V1}.
+%% with the run's perturbations (swarm_perturb), as the satellites move: an object's
+%% drag is applied as one change of velocity over the interval (its effect on the
+%% position over hours is metres)
+at(#{pos_m := R, vel_mps := V, epoch_ns := E} = O, Now) ->
+    Dt = (Now - E) / ?S,
+    {ok, R1, V1, _} = swarm_orbit:propagate(R, V, Dt),
+    swarm_perturb:perturb(swarm_perturb:enabled(), maps:get(id, O, null), {R, V}, {R1, V1}, Dt).
 
 %% One event per encounter: the same pair passing close again on a later orbit
 %% (orbits of nearly the same period meet again) is a new event, numbered.
@@ -471,7 +475,10 @@ offset(Id, {R0, V0, T0}, Now) ->
         undefined -> null;
         Pid ->
             #{pos_m := R} = state_at(Pid, Now),
-            {ok, Rr, _, _} = swarm_orbit:propagate(R0, V0, (Now - T0) / ?S),
+            %% where it would be without the maneuver: perturbed as the satellite is
+            Dt = (Now - T0) / ?S,
+            {ok, Rr0, Vr0, _} = swarm_orbit:propagate(R0, V0, Dt),
+            {Rr, _} = swarm_perturb:perturb(swarm_perturb:enabled(), Id, {R0, V0}, {Rr0, Vr0}, Dt),
             swarm_orbit:norm(swarm_orbit:sub(R, Rr))
     end.
 
@@ -537,7 +544,9 @@ permanent(Reasons) ->
 %% the satellite's state propagated (coasting) from its own time to Now
 state_at(Pid, Now) ->
     #{pos_m := R, vel_mps := V, sim_ns := T} = St = sat_owner:physics_state(Pid),
-    {ok, R1, V1, _} = swarm_orbit:propagate(R, V, (Now - T) / ?S),
+    Dt = (Now - T) / ?S,
+    {ok, R1a, V1a, _} = swarm_orbit:propagate(R, V, Dt),
+    {R1, V1} = swarm_perturb:perturb(swarm_perturb:enabled(), maps:get(sat_id, St, null), {R, V}, {R1a, V1a}, Dt),
     St#{pos_m := R1, vel_mps := V1, sim_ns := Now}.
 
 predicted(Sat, {Obj, _} = ObjNow, Left) ->

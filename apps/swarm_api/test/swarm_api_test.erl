@@ -7,7 +7,54 @@
 api_test_() ->
     {setup, fun start/0, fun stop/1,
      [{timeout, 120, fun run_lifecycle/0},
-      {timeout, 180, fun collision_resolved/0}]}.
+      {timeout, 180, fun collision_resolved/0},
+      {timeout, 120, fun formations_kept/0},
+      {timeout, 120, fun formation_relocates/0}]}.
+
+%% a relocation starts when due: its event, and the formation's maneuver in /formations
+formation_relocates() ->
+    {201, #{<<"run_id">> := Id}} =
+        post("/runs", #{<<"scenario_id">> => <<"formation">>,
+                        <<"params">> => #{<<"population">> => 120, <<"rate">> => 3600, <<"planes_per_shell">> => 2,
+                                          <<"formations">> => 1, <<"members">> => 3, <<"disturbance">> => false,
+                                          <<"relocate_at_s">> => 600, <<"relocate_km">> => 2.0}}),
+    R = binary_to_list(Id),
+    ok = wait_running(R, 50),
+    timer:sleep(4000),
+    {200, #{<<"formations">> := [#{<<"maneuver">> := #{<<"kind">> := <<"relocation">>, <<"distance_m">> := 2.0e3},
+                                   <<"slot_offset_m">> := Off}]}} = http_get("/runs/" ++ R ++ "/formations"),
+    ?assert(is_number(Off)),
+    {200, #{<<"events">> := [_ | _]}} = http_get("/runs/" ++ R ++ "/events?types=formation_relocation_started"),
+    {200, #{<<"state">> := <<"stopped">>}} = post("/runs/" ++ R ++ "/stop", #{}).
+
+%% a formation run: the formations placed, measured and kept; their members' formation group
+formations_kept() ->
+    {201, #{<<"run_id">> := Id}} =
+        post("/runs", #{<<"scenario_id">> => <<"formation">>,
+                        <<"params">> => #{<<"population">> => 120, <<"rate">> => 3600, <<"planes_per_shell">> => 2,
+                                          <<"formations">> => 2, <<"members">> => 5, <<"disturbance">> => false}}),
+    R = binary_to_list(Id),
+    ok = wait_running(R, 50),
+    timer:sleep(4000),
+    {200, #{<<"formations">> := [#{<<"formation_id">> := <<"form-001">>, <<"members">> := Ms, <<"history">> := [_ | _]},
+                                 #{<<"formation_id">> := <<"form-002">>}],
+            <<"manager">> := #{<<"plans">> := _}}} = http_get("/runs/" ++ R ++ "/formations"),
+    ?assertEqual(5, length(Ms)),
+    ?assert(lists:all(fun(#{<<"error_m">> := E}) -> is_number(E) andalso E < 30 end, Ms)),
+    %% in the catalog: every satellite has a cluster (a formation's, its formation), and the formation column
+    {200, #{<<"sat_id">> := Ids, <<"cluster">> := Cls, <<"formation">> := Fms}} = http_get("/runs/" ++ R ++ "/catalog"),
+    ?assert(lists:all(fun is_binary/1, Cls)),
+    [{_, <<"form-001">>, <<"form-001">>}] = [X || {<<"form-001-m01">>, _, _} = X <- lists:zip3(Ids, Cls, Fms)],
+    {200, #{<<"formation">> := #{<<"formation_id">> := <<"form-001">>, <<"role">> := <<"member">>}}} =
+        http_get("/runs/" ++ R ++ "/satellites/form-001-m01"),
+    {200, #{<<"criteria">> := Cs}} = http_get("/runs/" ++ R ++ "/report"),
+    ?assert(lists:any(fun(#{<<"criterion">> := <<"formations_kept">>, <<"result">> := <<"pass">>}) -> true; (_) -> false end, Cs)),
+    {200, #{<<"state">> := <<"stopped">>}} = post("/runs/" ++ R ++ "/stop", #{}),
+    %% after the stop (a visualisation client found a 500 here): the satellite, its formation group, the formations
+    {200, #{<<"live">> := false, <<"formation">> := #{<<"formation_id">> := <<"form-001">>, <<"role">> := <<"member">>}}} =
+        http_get("/runs/" ++ R ++ "/satellites/form-001-m01"),
+    {200, #{<<"formation">> := #{<<"role">> := <<"chief">>}}} = http_get("/runs/" ++ R ++ "/satellites/form-001-chief"),
+    {200, #{<<"formations">> := [_, _]}} = http_get("/runs/" ++ R ++ "/formations").
 
 %% a collision run: the object found, the cluster moved, the conjunction resolved
 collision_resolved() ->

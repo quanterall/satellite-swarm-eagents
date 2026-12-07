@@ -1,6 +1,6 @@
 {application, swarm_api,
  [{description, "satellite-swarm-eagents: the engine's HTTP interface for visualisation and run control"},
-  {vsn, "0.1.0"},
+  {vsn, "0.2.0"},
   {registered, [swarm_api_sup, swarm_runs]},
   {mod, {swarm_api_app, []}},
   {applications, [kernel, stdlib, crypto, cowboy, swarm]},

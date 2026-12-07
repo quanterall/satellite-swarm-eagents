@@ -27,9 +27,10 @@ or ground system.
 | `POST /runs/{id}/pause`, `/resume`, `/stop` | control; stop frees the constellation's memory, its data stays readable |
 | `POST /runs/{id}/scale` | `403 control_disabled` (a running constellation cannot grow yet) |
 | `GET /runs/{id}/status` | state, simulation time, measured rate, population by lifecycle and shell, versions |
-| `GET /runs/{id}/catalog?offset=&limit=&shell=` | columnar: ids, shell, plane, cluster, osculating elements, lifecycle and health codes, each satellite's epoch |
+| `GET /runs/{id}/catalog?offset=&limit=&shell=` | columnar: ids, shell, plane, cluster (a formation's satellites: the formation), formation (or null), osculating elements, lifecycle and health codes, each satellite's epoch |
 | `GET /runs/{id}/satellites/{sat}` | one satellite's state groups (live while the run runs) |
 | `GET /runs/{id}/hierarchy?level=&parent=` | aggregates per constellation, shell (`s-S1`), plane (`p-S1-00`) or cluster (`c-S1-00-0000`) |
+| `GET /runs/{id}/formations` | the formations (scenario `formation`) |
 | `GET /runs/{id}/conjunctions?since_sim_ns=&status=` | events with history, screening passes, the objects (scenario `collision`): their state and elements at their epoch and, while the run goes, their state `now` |
 | `GET /runs/{id}/metrics?from_ns=&to_ns=&step_s=` | time series, one array per metric |
 | `GET /runs/{id}/events?after_seq=&since_sim_ns=&types=&limit=` | structured events; `next_after_seq` continues |
@@ -74,6 +75,55 @@ Latency to completion and stale results are not measured and so not served.
   burn, tried again later: not final), `resolved` (final unless it falls 5% short again), `escalated` (final). The
   closest approach behind it: `passed: true`. The return to the slot after it: `return_status` (`returning`,
   `returned`) and `slot_offset_m`; every step is in `history`.
+
+- **`formation`**: the constellation and `formations` formations of a reference satellite and `members` members
+  (`shape` `line` or `ring`), each in a plane of its own at 600 km, independent of the management clusters, on helices.
+  Once an orbit the formation's manager (`swarm_formations`) corrects every member with along-track and normal burns
+  through the Safety Validator; `disturbance` misfires one member's thruster two orbits in. `GET /runs/{id}/formations`:
+  each formation's reference, members (target, error, propellant), error, least separation, members off (> 30 m),
+  burns and history, and the manager's own work; a satellite's `formation` group; events `formation_created`,
+  `formation_disturbance`, `formation_member_off`, `formation_member_back`; report criteria `formations_kept` (every
+  member within 30 m at the end) and `separation_kept` (never below 100 m).
+
+### Formations that move (`relocate_*`, `reshape_*`)
+
+- **Relocation** (`relocate_at_s` > 0, `relocate_km`, `relocate_orbits`, default 24): at that time every formation
+  moves along its orbit. Its place is held relative to its **slot**, a point moving round the orbit as the reference did
+  at the start (with J2, not drag: holding the slot also holds the formation against drag, from then on). The slot's
+  target moves smoothly from 0 to the distance; the reference follows by drifting, and every member makes the
+  reference's burns at the same moments, so the formation keeps its shape. Events `formation_relocation_started`
+  (`distance_m`, `planned_s`) and `formation_relocation_done` (`slot_offset_m`, `took_s`, `max_error_m`,
+  `propellant_g`; when the formation is within 30 m of its new place after the planned time).
+- **Reshaping** (`reshape_at_s` > 0, `reshape_to` `line` | `ring`, `reshape_orbits`, default 36): the targets change
+  gradually (along-track places and ellipse sizes; each member keeps its phases), after a check that no two targets come
+  within 100 m on the way (`formation_reshape_refused` if they would). Events `formation_reshape_started`
+  (`min_separation_planned_m`, `planned_s`) and `formation_reshape_done` (when every member is within 30 m after the
+  planned time; `shape` changes then).
+- In `/formations`: `slot_offset_m` (the reference's distance from its original slot along the track, + ahead),
+  `maneuver` (`kind` `relocation` | `reshape`, `started_ns`, `planned_end_ns`, and `distance_m` or `to_shape`) while
+  one is under way, else null; each member's target as it is at that moment.
+
+### A member's target (`yc`, `rho`, `alpha`, `beta`, `rho_z`)
+
+In the reference satellite's frame, curvilinear: `x` radial (the difference of the two orbit radii), `y` along-track
+(the arc along the reference's orbit, positive ahead), `z` cross-track (the arc out of its plane, positive along the
+orbit normal r × v), in metres. With `n` the reference's mean motion (2π / `period_s`) and `t` the seconds since the
+formation was placed (the time of its `formation_created` event):
+
+    x(t) = rho/2 · cos(n t + alpha)
+    y(t) = yc − rho · sin(n t + alpha)
+    z(t) = rho_z · cos(n t + beta)          rho_z defaults to rho
+
+An ellipse in the orbit's plane (rho/2 radially, rho along-track) around the along-track place `yc`, and a cross-track
+oscillation of its own; `beta = alpha + π/2` is a helix, whose radial and cross-track offsets are never zero together.
+Angles in radians. `error_m` is the member's distance from this point.
+
+### Perturbations (`perturbations`, every scenario)
+
+`none` (default: two-body motion, as before), `j2` (the Earth's flattening, secular) or `j2_drag` (and atmospheric
+drag; each satellite's ballistic coefficient within ±10%). The run's `versions.physics_model` names the model and
+`perturbations`; with perturbations its `model_version` is 3. Details and measurements:
+[results/phase5-perturbations.md](results/phase5-perturbations.md).
 
 ## Owner agents (`owners`)
 

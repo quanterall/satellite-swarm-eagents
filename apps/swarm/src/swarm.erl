@@ -22,9 +22,10 @@ start_sat(#{id := Id} = Spec) ->
 
 -spec whereis(binary()) -> pid() | undefined.
 whereis(Id) ->
-    case ets:lookup(?TAB, Id) of
+    %% undefined too when the swarm is not running (a stopped run: no table)
+    case catch ets:lookup(?TAB, Id) of
         [{_, Pid}] -> Pid;
-        [] -> undefined
+        _ -> undefined
     end.
 
 %% Called by an owner as it starts (and starts again). One live owner per id:

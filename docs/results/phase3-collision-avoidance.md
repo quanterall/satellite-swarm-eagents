@@ -85,6 +85,23 @@ encounter was unrealistic, and when the engine ran the same construction (`swarm
 a dodge of one pass only brought the next orbit's pass close, and it chased them. The engine's objects now fly
 1.5% faster, an elliptical orbit of another period, and pass closely once.
 
+## Since then, in the engine (scenario `collision`)
+
+The engine's own collision scenario (`apps/swarm_api`, `swarm_conj`; [API.md](../API.md)) has gone beyond this
+harness, 6 December 2026:
+
+- **Every threatened cluster acts:** for every pass found below the target, the threatened satellite's cluster moves,
+  not only the cluster of the satellite the object was placed for (in a test with two objects, two further
+  clusters moved for passes nobody had placed).
+- **The threatened satellite moves first**; the rest of the cluster follows once its burn is accepted. A follower
+  refused for now (a station-keeping burn running) is commanded again later.
+- **Back to the slot after the pass:** three burns per satellite that moved. Measured at 1,000 satellites, 1,200x:
+  1.6 m, 36 m and 84 m from where each cluster's satellites would have been without any maneuver.
+- **Station keeping** as an option, and the objects' current state in the answers.
+
+So two items below are done in the engine but not in this harness. What stays open there: the clusters' maneuvers
+are not checked against each other, and positions are exact.
+
 ## Not covered yet
 
 - **eagent owners in the loop**: here the manager commands directly. With eagents, each satellite's

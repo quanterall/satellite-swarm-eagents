@@ -98,6 +98,17 @@ evening), console log and metrics. Runs that ended without a report are listed i
 | 2026-12-06 | 10:02:37 | eagent-ops | 5092533+ | [yes](eagent-ops-20261206-100237/) |  | `{}` |
 | 2026-12-06 | 10:19:03 | eagent-owners | 38c0241 | [yes](eagent-owners-20261206-101903/) |  | `{}` |
 | 2026-12-06 | 10:40:52 | eagent-ops | 290c634 | [yes](eagent-ops-20261206-104052/) |  | `{}` |
+| 2026-12-06 | 16:16:09 | formation | 4c038c5 | [yes](formation-20261206-161609/) |  | `{}` |
+| 2026-12-06 | 16:17:53 | formation | 4c038c5+ | [yes](formation-20261206-161753/) |  | `{}` |
+| 2026-12-06 | 16:18:20 | formation | 4c038c5+ | [yes](formation-20261206-161820/) |  | `{}` |
+| 2026-12-06 | 16:19:20 | formation | 4c038c5+ | [yes](formation-20261206-161920/) |  | `{}` |
+| 2026-12-06 | 16:55:48 | formation | 398ede7+ | [no](formation-20261206-165548/) |  | `{}` |
+| 2026-12-06 | 16:57:46 | formation | 398ede7+ | [no](formation-20261206-165746/) |  | `{}` |
+| 2026-12-06 | 16:58:08 | formation | 398ede7+ | [yes](formation-20261206-165808/) |  | `{}` |
+| 2026-12-06 | 16:58:54 | formation | 398ede7+ | [yes](formation-20261206-165854/) |  | `{}` |
+| 2026-12-06 | 16:59:22 | formation | 398ede7+ | [yes](formation-20261206-165922/) |  | `{}` |
+| 2026-12-06 | 16:59:49 | formation | 398ede7+ | [yes](formation-20261206-165949/) |  | `{}` |
+| 2026-12-07 | 06:24:37 | formation | d9102d8+ | [yes](formation-20261207-062437/) |  | `{}` |
 
 - `+` after the commit: the run was made with uncommitted changes in the working tree.
 - `≤` before the commit: a run from before the manifest existed; the commit is the latest one before the run
