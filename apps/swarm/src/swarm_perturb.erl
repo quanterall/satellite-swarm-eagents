@@ -3,12 +3,15 @@
 %% the Earth's flattening (J2) and atmospheric drag. Pure and deterministic.
 %% Switched by the app env swarm perturbations = none (default) | j2 | j2_drag.
 %%
-%% J2, secular, first order: over a step Dt the orbit plane turns about the Earth's
-%% axis at the nodal regression rate, and the satellite advances along its orbit at
-%% the J2-corrected rate (the sum of the apsidal and mean-anomaly rates beyond n),
-%% both as rotations of the two-body result. Short-period terms are left out:
-%%   dOmega/dt = -3/2 n J2 (Re/p)^2 cos i
-%%   du/dt - n = 3/4 n J2 (Re/p)^2 [(5 cos^2 i - 1) + sqrt(1 - e^2) (3 cos^2 i - 1)]
+%% J2, the full force of the Earth's flattening (not only its secular drift):
+%%   a = -mu r / |r|^3 * 3/2 J2 (Re/|r|)^2 * (x (1 - 5 z^2/r^2), y (1 - 5 z^2/r^2), z (3 - 5 z^2/r^2))
+%% integrated with the exact two-body motion by splitting (Wisdom-Holman, kick-drift-
+%% kick): over each substep of at most ?MAX_STEP_S seconds, half the perturbing
+%% forces' change of velocity, the exact Kepler motion, the other half. A first model
+%% applied J2's secular rates to the osculating orbit; checked against PQCF's
+%% arbitrary-precision integration of the full force (bench/pqcf_reference) it ran 57 km
+%% behind along the track after two hours and 820 km after a day (the osculating
+%% semi-major axis differs by kilometres from the mean one that sets the motion).
 %%
 %% Drag: an exponential atmosphere by altitude (the bands of Vallado's table,
 %% "Fundamentals of Astrodynamics and Applications", 4th ed., table 8-4), the
@@ -21,6 +24,7 @@
 
 -define(J2, 1.08262668e-3).
 -define(B0, 2.2 * 4.0 / 800.0).          %% Cd 2.2, 4 m^2, 800 kg
+-define(MAX_STEP_S, 60.0).
 
 j2() -> ?J2.
 
@@ -28,20 +32,47 @@ enabled() -> application:get_env(swarm, perturbations, none).
 
 %% The coasting step's result {R1, V1} (from {R0, V0} over Dt seconds), perturbed.
 perturb(none, _, _, R1V1, _) -> R1V1;
-perturb(j2_drag, Id, {R0, V0}, {R1, V1}, Dt) ->
-    %% drag kick-drift-kick: half its change of velocity before the step's motion, half
-    %% after. Applied to the velocity at the end only (as at first), the position did not
-    %% feel it during the step and the result depended on the step's length (a day at
-    %% 450 km in 30 s or 300 s steps: 16 m apart). The state given may carry a burn's
-    %% thrust (a burn step): its difference from plain coasting is kept and added back.
-    B = ballistic(Id),
+perturb(Mode, Id, {R0, V0}, {R1, V1}, Dt) when Mode =:= j2; Mode =:= j2_drag ->
+    %% the state given may carry a burn's thrust (a burn step): its difference from plain
+    %% coasting is kept and added back. (Drag applied to the velocity at the end only, as
+    %% at first, made the result depend on the step's length: a day at 450 km in 30 s or
+    %% 300 s steps ended 16 m apart.)
     {ok, Rc, Vc, _} = swarm_orbit:propagate(R0, V0, Dt),
     {Tr, Tv} = {swarm_orbit:sub(R1, Rc), swarm_orbit:sub(V1, Vc)},
-    {ok, Ra, Va, _} = swarm_orbit:propagate(R0, drag(R0, V0, Dt / 2, B), Dt),
-    {R2, V2} = j2_step({R0, V0}, {swarm_orbit:add(Ra, Tr), swarm_orbit:add(Va, Tv)}, Dt),
-    {R2, drag(R2, V2, Dt / 2, B)};
-perturb(Mode, _Id, {R0, V0}, {R1, V1}, Dt) when Mode =:= j2 ->
-    j2_step({R0, V0}, {R1, V1}, Dt).
+    B = ballistic(Id),
+    K = max(1, ceil(abs(Dt) / ?MAX_STEP_S)),
+    H = Dt / K,
+    {R2, V2} = lists:foldl(fun(_, S) -> substep(Mode, S, H, B) end, {R0, V0}, lists:seq(1, K)),
+    {swarm_orbit:add(R2, Tr), swarm_orbit:add(V2, Tv)}.
+
+%% a substep of H seconds, fourth order (Yoshida, 1990): three kick-drift-kick steps
+%% of H w1, H w0, H w1. (Second order, one kick-drift-kick of up to 60 s, left 268 m a
+%% day along the track against PQCF's reference, and a satellite stepping 1 s and one
+%% stepping 60 s drifted apart by metres in twenty minutes.)
+-define(W1, 1.3512071919596578).                  %% 1 / (2 - 2^(1/3))
+-define(W0, -1.7024143839193153).                 %% -2^(1/3) / (2 - 2^(1/3))
+
+substep(Mode, S, H, B) ->
+    lists:foldl(fun(W, Acc) -> kdk(Mode, Acc, W * H, B) end, S, [?W1, ?W0, ?W1]).
+
+kdk(Mode, {R, V}, H, B) ->
+    {ok, Ra, Va, _} = swarm_orbit:propagate(R, kick(Mode, R, V, H / 2, B), H),
+    {Ra, kick(Mode, Ra, Va, H / 2, B)}.
+
+%% the perturbing forces' change of velocity over H seconds at R
+kick(Mode, R, V, H, B) ->
+    V1 = swarm_orbit:add(V, swarm_orbit:scale(H, j2_accel(R))),
+    case Mode of
+        j2_drag -> drag(R, V1, H, B);
+        j2 -> V1
+    end.
+
+%% the acceleration of the Earth's flattening beyond the point mass
+j2_accel({X, Y, Z} = R) ->
+    R2 = swarm_orbit:dot(R, R), Rn = math:sqrt(R2), Re = swarm_orbit:earth_radius(),
+    K = -swarm_orbit:mu() / (R2 * Rn) * 1.5 * ?J2 * Re * Re / R2,
+    Z2 = Z * Z / R2,
+    {K * X * (1 - 5 * Z2), K * Y * (1 - 5 * Z2), K * Z * (3 - 5 * Z2)}.
 
 %% The rate at which a satellite advances along its orbit (its argument of
 %% latitude), rad/s: the mean motion, and with J2 its secular correction. A
@@ -66,25 +97,6 @@ j2_terms(R0, V0) ->
     P = Hn * Hn / Mu,
     {N, N * ?J2 * (Re / P) * (Re / P), element(3, H) / Hn, max(0.0, 1 - P / A)}.
 
-j2_step({R0, V0}, {R1, V1}, Dt) ->
-    Mu = swarm_orbit:mu(), Re = swarm_orbit:earth_radius(),
-    H = swarm_orbit:cross(R0, V0),
-    E = swarm_orbit:energy(R0, V0),
-    A = -Mu / (2 * E),
-    N = math:sqrt(Mu / (A * A * A)),
-    Hn = swarm_orbit:norm(H),
-    P = Hn * Hn / Mu,
-    Ecc2 = max(0.0, 1 - P / A),
-    CosI = element(3, H) / Hn,
-    K = N * ?J2 * (Re / P) * (Re / P),
-    DOmega = -1.5 * K * CosI * Dt,
-    DU = 0.75 * K * ((5 * CosI * CosI - 1) + math:sqrt(1 - Ecc2) * (3 * CosI * CosI - 1)) * Dt,
-    %% along the orbit (about its normal), then the plane about the Earth's axis
-    Nrm = swarm_orbit:unit(swarm_orbit:cross(R1, V1)),
-    {Ra, Va} = {rotate(R1, Nrm, DU), rotate(V1, Nrm, DU)},
-    Z = {0.0, 0.0, 1.0},
-    {rotate(Ra, Z, DOmega), rotate(Va, Z, DOmega)}.
-
 drag(R, V, Dt, B) ->
     H = (swarm_orbit:norm(R) - swarm_orbit:earth_radius()) / 1000,
     Rho = density(H),
@@ -106,9 +118,3 @@ density(H) ->
 %% a satellite's B = Cd A / m: the base within +-10%, fixed by its id
 ballistic(Id) when is_binary(Id) -> ?B0 * (1 + 0.1 * (erlang:phash2(Id, 2001) - 1000) / 1000);
 ballistic(_) -> ?B0.
-
-%% Rodrigues: V turned by Angle about the unit axis K
-rotate(V, K, Angle) ->
-    C = math:cos(Angle), S = math:sin(Angle),
-    swarm_orbit:add(swarm_orbit:add(swarm_orbit:scale(C, V), swarm_orbit:scale(S, swarm_orbit:cross(K, V))),
-                    swarm_orbit:scale(swarm_orbit:dot(K, V) * (1 - C), K)).

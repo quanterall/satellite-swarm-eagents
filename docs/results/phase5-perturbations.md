@@ -4,9 +4,34 @@
 (every coasting interval and every burn step), the formation manager (`swarm_formations`) and the conjunction
 screening (`swarm_conj`). Run parameter `perturbations`: `none` (default, as before), `j2`, `j2_drag`.
 
+## Correction (7 December 2026): the J2 model was wrong, results measured again
+
+Checked against an independent reference ([verification-pqcf.md](verification-pqcf.md): PQCF's arbitrary-precision
+integration of the full J2 force), **the first J2 model, described and measured below, was 820 km off along the track
+after a day** (it applied J2's secular rates to the osculating orbit, whose semi-major axis differs by kilometres from
+the mean one). J2 is now the full force, integrated to fourth order: within 5 cm a day of the reference, and a
+formation member's relative position within 0.03 mm. The sections below this one describe and measure the first model;
+they are kept as they were. Measured again with the full force (physics model version 4):
+
+| Three formations of ten, 1,000 satellites, 25 h, 600x | First model (below) | Full J2 force |
+|---|---|---|
+| J2: largest error at the end / worst | 12.8 m / 22.1 m | 18.2 m / 26.8 m, pass |
+| J2 + drag: the same | 10.1 m / 19.6 m | 19.0 m / 28.1 m, pass |
+| J2 + drag, a misfire: misfired member's peak; the end | 363 m; pass | 684 m; 20.9 m at the end, pass |
+| burns; propellant per member per day (J2 + drag) | 512; 0.92 g | 606; 1.37 g |
+| 100 formations of ten: rate; undisturbed worst | rate held | 598x held; 37.4 m |
+| collision scenario (one object) | pass | pass (six passes maneuvered, all resolved) |
+
+**What the controller needed.** At first the formations failed under the full force (worst 353 m, 820 burns), though
+without any burn the members stayed within 14 m. Under the full force a member's relative state oscillates within
+each orbit (its drift offset x_c by ±9 m); the manager planned at the first tick after each orbit, a point of the
+orbit that crept forward by up to a tick every orbit, and read the creep as a drift. It now plans at whole orbits
+from the formation's start, with the states taken at that instant. (Averaging the centres over an orbit was tried as
+well and made it worse; it was removed.)
+
 ## The model
 
-- **J2, secular, first order.** Over a step the orbit plane turns about the Earth's axis at the nodal regression rate
+- **J2, secular, first order** (the first model; replaced, see the correction above). Over a step the orbit plane turns about the Earth's axis at the nodal regression rate
   (−3/2 n J2 (Re/p)² cos i) and the satellite advances along its orbit at the J2-corrected rate. Short-period terms are
   left out. Tested against the analytic rate: the node regresses within 1% of it over a day. The result does not depend
   on the step (10 s to 30 min give the same state to the centimetre).

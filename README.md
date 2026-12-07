@@ -49,11 +49,13 @@ Spark.
   formation, and a move of the whole formation needs every owner's consent, through eagent's approvals
   ([formation](docs/results/phase4-formation.md)).
 - **Navigation uncertainty:** the managers can plan from measured states with GNSS-like errors; each member's relative
-  orbit is estimated with the simulation's own physics, and formations stay within 30 m under J2 and drag
-  ([navigation](docs/results/phase6-navigation.md)).
-- **Perturbations:** the Earth's flattening (J2, secular) and atmospheric drag, a run parameter (default off). Under
-  both, formations stay within 30 m (worst about 20 m) and collision avoidance still passes
-  ([perturbations](docs/results/phase5-perturbations.md)).
+  orbit is estimated with the simulation's own physics; under J2 and drag formations stay within 30 m with dgnss-like
+  errors, not with gnss-like ones (131 m) ([navigation](docs/results/phase6-navigation.md)).
+- **Perturbations:** the Earth's flattening (the full J2 force) and atmospheric drag, a run parameter (default off),
+  checked against an independent arbitrary-precision integration with PQCF: within 5 cm after a day
+  ([verification](docs/results/verification-pqcf.md)). (The first J2 model, in 0.2.0 and 0.3.0, was 820 km off after a
+  day; its results were measured again.) Under both, formations stay within 30 m (worst 28 m) and collision avoidance
+  still passes ([perturbations](docs/results/phase5-perturbations.md)).
 
 **Not demonstrated:** one million fully operational satellite agents; more than one node; 100,000 satellites with
 every Phase 2 subsystem (the gate has not run); real eagent owners beyond 20,000; the real model with formation

@@ -214,6 +214,14 @@ Not yet: the real model (the stand-in shows eagent's path, not a model's judgeme
 wall-clock tick); a relocation started while a member is still recovering sets it off again (a second excursion to
 508 m): the manager should wait for the formation to be in place.
 
+## Correction (7 December 2026): relocation under the real J2
+
+The relocation results above under J2 and drag were measured with the first J2 model, which an independent check
+found 820 km off after a day ([verification-pqcf.md](verification-pqcf.md)). With the full J2 force: 5 km in 24 orbits,
+arrived at 5,027 m in 40 h, but the members were **89 m** from their places at arrival and **40 m** at the end of the
+50 h run: the report fails (`formations_kept`). Without perturbations the relocation is unchanged (within 5 m).
+Not yet investigated.
+
 ## Not yet
 
 - ~~Perturbations~~: done, see [phase5-perturbations.md](phase5-perturbations.md) (J2 and drag; formations within 30 m).

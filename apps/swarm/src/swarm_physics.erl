@@ -40,7 +40,8 @@
 model() ->
     case swarm_perturb:enabled() of
         none -> #{model => ?MODEL, model_version => ?VERSION, frame => frame(), g0 => ?G0, perturbations => none};
-        P -> #{model => <<"two-body+", (perturbation_name(P))/binary, "+rk4-thrust+power-thermal">>, model_version => 3,
+        %% 4: the full J2 force (3: J2's secular rates only)
+        P -> #{model => <<"two-body+", (perturbation_name(P))/binary, "+rk4-thrust+power-thermal">>, model_version => 4,
                frame => frame(), g0 => ?G0, perturbations => P}
     end.
 
@@ -52,8 +53,8 @@ frame() ->
         _ -> <<"ECI-J2000">>
     end.
 
-perturbation_name(j2) -> <<"J2-secular">>;
-perturbation_name(j2_drag) -> <<"J2-secular+drag">>.
+perturbation_name(j2) -> <<"J2">>;
+perturbation_name(j2_drag) -> <<"J2+drag">>.
 
 advance(#{sat_id := Id, state_version := Ver, from_ns := From, to_ns := To, state := St} = Req)
   when is_integer(From), is_integer(To), To >= From ->

@@ -20,16 +20,18 @@ nodal_regression_test() ->
     Expected = -1.5 * N * swarm_perturb:j2() * math:pow(swarm_orbit:earth_radius() / A, 2) * math:cos(Inc) * 86400,
     ?assert(abs((O1 - O0) - Expected) < 0.01 * abs(Expected)).
 
-%% drag lowers a circular orbit at da/dt = -B rho sqrt(mu a): within 10% over a day
+%% drag lowers a circular orbit at da/dt = -B rho sqrt(mu a): within 10% over a day. The
+%% semi-major axis from the instantaneous orbit oscillates by kilometres under the full
+%% J2 force, so drag's share is J2 + drag against J2 alone, at the same moment
 drag_decay_test() ->
     Alt = 450000.0,
     {R, V} = swarm_orbit:circular(Alt, 0.9, 0.3, 1.0),
     A0 = -swarm_orbit:mu() / (2 * swarm_orbit:energy(R, V)),
-    {R1, V1} = day(j2_drag, <<"s">>, {R, V}),
-    A1 = -swarm_orbit:mu() / (2 * swarm_orbit:energy(R1, V1)),
+    Sma = fun({Rx, Vx}) -> -swarm_orbit:mu() / (2 * swarm_orbit:energy(Rx, Vx)) end,
+    Lost = Sma(day(j2, <<"s">>, {R, V})) - Sma(day(j2_drag, <<"s">>, {R, V})),
     Rate = swarm_perturb:ballistic(<<"s">>) * swarm_perturb:density(Alt / 1000) * math:sqrt(swarm_orbit:mu() * A0),
-    ?assert(A1 < A0),
-    ?assert(abs((A0 - A1) - Rate * 86400) < 0.1 * Rate * 86400).
+    ?assert(Lost > 0),
+    ?assert(abs(Lost - Rate * 86400) < 0.1 * Rate * 86400).
 
 %% the ballistic coefficient differs by satellite, within +-10%
 ballistic_spread_test() ->
@@ -43,8 +45,8 @@ model_test() ->
     application:unset_env(swarm, perturbations),
     #{model_version := 2, perturbations := none} = swarm_physics:model(),
     application:set_env(swarm, perturbations, j2_drag),
-    #{model_version := 3, model := M, frame := <<"ECI-J2000">>} = swarm_physics:model(),
-    ?assertNotEqual(nomatch, binary:match(M, <<"J2-secular+drag">>)),
+    #{model_version := 4, model := M, frame := <<"ECI-J2000">>} = swarm_physics:model(),
+    ?assertNotEqual(nomatch, binary:match(M, <<"J2+drag">>)),
     application:unset_env(swarm, perturbations).
 
 %% a burning satellite advances with J2 as a coasting one: two identical satellites,

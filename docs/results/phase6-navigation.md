@@ -4,6 +4,21 @@
 `swarm_navfilter` (the estimate), the formation manager (`swarm_formations`). Run parameter `navigation`: `exact`
 (default, as before), `dgnss`, `gnss`. Suggested by two external reviews: until now the managers read exact states.
 
+## Correction (7 December 2026): measured again with the real J2
+
+The results below were measured with the first J2 model, which an independent check found 820 km off after a day
+([verification-pqcf.md](verification-pqcf.md)). With the full J2 force (three formations of ten, J2 and drag, 25 h):
+
+| Navigation | Largest error at the end / worst | Navigation error, position / velocity (RMS) | Report |
+|---|---|---|---|
+| exact | 19.0 m / 28.1 m | — | pass |
+| dgnss | 20.9 m / 30.0 m | 0.15 m / 0.26 mm/s | pass |
+| gnss | **69.7 m / 131 m** | 0.65 m / 0.75 mm/s | **fail** |
+
+The estimates are better than with the first model (the filter fits with the same force model the satellites now
+really move by: 0.15 m against 0.8 m for dgnss), but with gnss errors the formations no longer stay within 30 m.
+Not yet investigated.
+
 ## The measurements (`swarm_nav`)
 
 What a manager knows of a satellite is its true state plus two errors, drawn anew every simulated minute: a

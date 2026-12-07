@@ -91,7 +91,9 @@ handle_call({configure, Cfg}, _From, _S) ->
      || #{id := Id, chief := C, members := Ms} <- Fs],
     {reply, ok, (empty())#{on => true, t0 => T0, cfg => Cfg,
                            formations => maps:from_list([{Id, F} || #{id := Id} = F <- Fs])}};
-handle_call(reset, _From, _S) -> erase(nav_err), ets:delete_all_objects(?CONSENT), {reply, ok, empty()};
+handle_call(reset, _From, _S) ->
+    erase(nav_err), [erase(K) || {{slot, _} = K, _} <- get()],
+    ets:delete_all_objects(?CONSENT), {reply, ok, empty()};
 %% at the stop, while the satellites still exist: what list/0 answers from then on
 handle_call(freeze, _From, #{formations := Fs} = S) ->
     {reply, ok, S#{on := false, frozen => [public(F) || {_, F} <- lists:sort(maps:to_list(Fs))]}};
@@ -272,35 +274,45 @@ plan(Now, #{formations := Fs, pending := P, t0 := T0, stats := St} = S) ->
     Busy = [Sat || {_, Sat, _, _, Fid} <- P, not is_tuple(Fid)],
     BusySlot = [Sat || {_, Sat, _, _, {slot, _}} <- P],
     {Fs1, New, Count} = maps:fold(fun(Fid, #{last_plan := Lp, period_s := Per} = F, {FAcc, NAcc, C}) ->
-        case Now - Lp >= round(Per * ?S) of
+        %% planned at whole orbits from the formation's start, the states taken at that very
+        %% instant: under the full J2 force the members' relative states oscillate within
+        %% each orbit, and planned at the first tick after an orbit (a point that crept
+        %% forward by up to a tick every orbit) the controller read that creep as a drift
+        %% and steered the members away (to some 350 m). At one point of the orbit the
+        %% oscillation is the same every time.
+        Tp = T0 + round(floor((Now - T0) / (Per * ?S)) * Per * ?S),
+        case Tp > Lp of
             false -> {FAcc, NAcc, C};
             true ->
+                Pnow = Now,
+                Now0 = Tp,
                 #{chief := Ch, members := Ms, n := Nm} = F,
-                ChS = state(Ch, Now),
-                Tf = (Now - T0) / ?S,
+                ChS = state(Ch, Now0),
+                Tf = (Now0 - T0) / ?S,
                 %% the manager plans from what navigation tells it (swarm_nav); the samples
                 %% below measure the true states
                 Nav = swarm_nav:mode(),
-                ChM = swarm_nav:measure(Nav, Ch, Now, ChS),
-                Rels = maps:from_list([{Sat, nav_error(Rel, swarm_relative:to_curv(ChS, state(Sat, Now)))}
+                ChM = swarm_nav:measure(Nav, Ch, Now0, ChS),
+                Rels = maps:from_list([{Sat, nav_error(Rel, swarm_relative:to_curv(ChS, state(Sat, Now0)))}
                                        || #{sat := Sat} <- Ms,
                                           Rel <- [estimate(Nav, Nm, F, Sat, Tf,
-                                                           swarm_relative:to_curv(ChM, swarm_nav:measure(Nav, Sat, Now, state(Sat, Now))))]]),
+                                                           swarm_relative:to_curv(ChM, swarm_nav:measure(Nav, Sat, Now0, state(Sat, Now0))))]]),
                 %% integral action on each member's along-track place: whatever steady drift is
                 %% left (J2 changing with the member's tilt after normal burns, differential
                 %% drag) moves its drift offset by a fraction of the place error each orbit
                 %% (not while a reshape moves the targets: it would learn the lag as a drift)
-                Ms1 = case reshaping(Now, F) of
-                          true -> reshaped(Now, F);
-                          false -> [adapt(Nm, maps:get(Sat, Rels), M) || #{sat := Sat} = M <- reshaped(Now, F)]
+                Ms1 = case reshaping(Now0, F) of
+                          true -> reshaped(Now0, F);
+                          false -> [adapt(Nm, maps:get(Sat, Rels), M) || #{sat := Sat} = M <- reshaped(Now0, F)]
                       end,
-                Burns0 = [{Now + round(max(1.0, Tau) * ?S), Sat, Dir, Dv * ?MASS_KG / ?THRUST_N, Fid}
+                Burns0 = [{max(Pnow, Now0 + round(max(1.0, Tau) * ?S)), Sat, Dir, Dv * ?MASS_KG / ?THRUST_N, Fid}
                           || #{sat := Sat} = M <- Ms1, not lists:member(Sat, Busy),
-                             {Tau, Dir, Dv} <- swarm_formation:plan(Nm, maps:get(Sat, Rels), feed_forward(Now, F, M), Tf, #{})],
+                             {Tau, Dir, Dv} <- swarm_formation:plan(Nm, maps:get(Sat, Rels),
+                                                                    feed_forward(Now0, F, M), Tf, #{})],
                 %% the formation's own separation check before the burns are commanded
                 Scheduled = [B || {_, Sat, _, _, Fx} = B <- P, Fx =:= Fid, lists:member(Sat, [I || #{sat := I} <- Ms])],
-                Burns = separation_guard(Now, Nm, Per, Fid, maps:to_list(Rels), Scheduled, Burns0),
-                {FAcc#{Fid := F#{last_plan := Now, members := Ms1}}, NAcc ++ Burns ++ slot_burns(Now, F, ChS, BusySlot), C + 1}
+                Burns = separation_guard(Now0, Nm, Per, Fid, maps:to_list(Rels), Scheduled, Burns0),
+                {FAcc#{Fid := F#{last_plan := Tp, members := Ms1}}, NAcc ++ Burns ++ slot_burns(Now0, F, ChS, BusySlot), C + 1}
         end end, {Fs, [], 0}, Fs),
     Ms = (erlang:monotonic_time(microsecond) - W0) / 1000,
     S#{formations := Fs1, pending := P ++ New,
@@ -651,8 +663,22 @@ feed_forward(Now, #{n := Nm} = F, #{sat := Sat} = M) ->
 
 %% the slot: where the reference would be had it only coasted from the start (with J2,
 %% not drag: holding the slot also holds the formation against drag)
-slot(Now, #{slot0 := {R, V}, t0 := T0}) ->
-    Dt = (Now - T0) / ?S,
+%% Advanced from the last time it was asked (kept in the process): with the full J2
+%% force the propagation takes substeps of at most a minute, and from the start each
+%% time it cost every sample more as the run went on (315 ms a round for 100
+%% formations after 20 hours).
+slot(Now, #{id := Fid, slot0 := {R, V}, t0 := T0}) ->
+    %% (also backwards: a plan asks at its planning instant, a sample at the present; the
+    %% slot follows J2 alone, which is reversible)
+    {Tl, Sl} = case get({slot, Fid}) of
+                   {T, St} when T >= T0 -> {T, St};
+                   _ -> {T0, {R, V}}
+               end,
+    S1 = coast(Sl, (Now - Tl) / ?S),
+    put({slot, Fid}, {Now, S1}),
+    S1.
+
+coast({R, V}, Dt) ->
     {ok, R1, V1, _} = swarm_orbit:propagate(R, V, Dt),
     Mode = case swarm_perturb:enabled() of none -> none; _ -> j2 end,
     swarm_perturb:perturb(Mode, null, {R, V}, {R1, V1}, Dt).
