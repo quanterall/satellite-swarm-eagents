@@ -9,7 +9,79 @@ api_test_() ->
      [{timeout, 120, fun run_lifecycle/0},
       {timeout, 180, fun collision_resolved/0},
       {timeout, 120, fun formations_kept/0},
-      {timeout, 120, fun formation_relocates/0}]}.
+      {timeout, 120, fun formation_relocates/0},
+      {timeout, 120, fun reference_lost/0},
+      {timeout, 180, fun collision_returns/0},
+      {timeout, 180, fun train_keeps_running/0}]}.
+
+%% a train of five satellites, each threatened: the run goes on past the maneuvers (a
+%% manager retrying busy followers in a loop with nothing changed once froze a
+%% repeatable run at its first pass), and the train's distances are reported
+train_keeps_running() ->
+    {201, #{<<"run_id">> := Id}} =
+        post("/runs", #{<<"scenario_id">> => <<"collision">>,
+                        <<"params">> => #{<<"population">> => 120, <<"rate">> => 3600, <<"planes_per_shell">> => 2,
+                                          <<"warning_h">> => 2, <<"objects">> => 5, <<"object_layout">> => <<"train">>}}),
+    R = binary_to_list(Id),
+    ok = wait_running(R, 50),
+    ok = wait_sim(R, 3 * 3600 * 1000000000, 400),
+    {200, #{<<"train">> := #{<<"min_m">> := Min, <<"pairs">> := Pairs}}} = http_get("/runs/" ++ R ++ "/conjunctions"),
+    ?assertEqual(10, length(Pairs)),
+    ?assert(is_integer(Min)),
+    {200, #{<<"state">> := <<"stopped">>}} = post("/runs/" ++ R ++ "/stop", #{}).
+
+wait_sim(_, _, 0) -> error(sim_stalled);
+wait_sim(R, Ns, K) ->
+    {200, #{<<"runs">> := Runs}} = http_get("/runs"),
+    case [T || #{<<"run_id">> := I, <<"sim_time_ns">> := T} <- Runs, binary_to_list(I) =:= R, is_integer(T), T >= Ns] of
+        [_] -> ok;
+        [] -> timer:sleep(300), wait_sim(R, Ns, K - 1)
+    end.
+
+%% after the pass the cluster comes back to where it would have been without any maneuver
+%% (once ~114 m off: return burns made only with the 10-minute passes, the drift back
+%% one burn too long, the four burns' oscillations left to add up)
+collision_returns() ->
+    {201, #{<<"run_id">> := Id}} =
+        post("/runs", #{<<"scenario_id">> => <<"collision">>,
+                        <<"params">> => #{<<"population">> => 120, <<"rate">> => 3600, <<"planes_per_shell">> => 2,
+                                          <<"warning_h">> => 3}}),
+    R = binary_to_list(Id),
+    ok = wait_running(R, 50),
+    #{<<"slot_offset_m">> := #{<<"max">> := Max, <<"satellites">> := Sats}} = wait_returned(R, 500),
+    ?assert(map_size(Sats) >= 2),
+    ?assert(Max < 10.0),
+    {200, #{<<"state">> := <<"stopped">>}} = post("/runs/" ++ R ++ "/stop", #{}).
+
+wait_returned(_, 0) -> error(not_returned);
+wait_returned(R, K) ->
+    {200, #{<<"events">> := Evs}} = http_get("/runs/" ++ R ++ "/conjunctions"),
+    case [E || #{<<"return_status">> := <<"returned">>} = E <- Evs] of
+        [E | _] -> E;
+        [] -> timer:sleep(300), wait_returned(R, K - 1)
+    end.
+
+%% the reference's propulsion fails: the manager finds it in the telemetry, the member
+%% nearest the centre becomes the reference, the old one is watched as lost
+reference_lost() ->
+    {201, #{<<"run_id">> := Id}} =
+        post("/runs", #{<<"scenario_id">> => <<"formation">>,
+                        <<"params">> => #{<<"population">> => 120, <<"rate">> => 3600, <<"planes_per_shell">> => 2,
+                                          <<"formations">> => 1, <<"members">> => 5, <<"disturbance">> => false,
+                                          <<"chief_failure_at_s">> => 600}}),
+    R = binary_to_list(Id),
+    ok = wait_running(R, 50),
+    timer:sleep(5000),
+    {200, #{<<"formations">> := [#{<<"reference">> := New, <<"lost">> := [<<"form-001-chief">>],
+                                   <<"members">> := Ms}]}} = http_get("/runs/" ++ R ++ "/formations"),
+    ?assertNotEqual(<<"form-001-chief">>, New),
+    ?assertEqual(4, length(Ms)),
+    ?assertNot(lists:any(fun(#{<<"sat">> := S}) -> S =:= New end, Ms)),
+    {200, #{<<"formation">> := #{<<"role">> := <<"lost">>}}} = http_get("/runs/" ++ R ++ "/satellites/form-001-chief"),
+    {200, #{<<"formation">> := #{<<"role">> := <<"chief">>}}} = http_get("/runs/" ++ R ++ "/satellites/" ++ binary_to_list(New)),
+    {200, #{<<"events">> := [#{<<"payload">> := #{<<"new_reference">> := New, <<"reason">> := <<"propulsion_fault">>}}]}} =
+        http_get("/runs/" ++ R ++ "/events?types=formation_reference_changed"),
+    {200, #{<<"state">> := <<"stopped">>}} = post("/runs/" ++ R ++ "/stop", #{}).
 
 %% a relocation starts when due: its event, and the formation's maneuver in /formations
 formation_relocates() ->

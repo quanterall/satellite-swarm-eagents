@@ -118,6 +118,13 @@ evening), console log and metrics. Runs that ended without a report are listed i
 | 2026-12-08 | 02:08:26 | pqcf-reference | c10d7e7 | [yes](pqcf-reference-20261208-020826/) |  | `{}` |
 | 2026-12-08 | 07:03:33 | pqcf-reference | dbe1a01+ | [yes](pqcf-reference-20261208-070333/) |  | `{}` |
 | 2026-12-08 | 07:36:41 | pqcf-reference | b26f387 | [yes](pqcf-reference-20261208-073641/) |  | `{}` |
+| 2026-12-08 | 08:18:16 | pqcf-reference | 176fb54+ | [yes](pqcf-reference-20261208-081816/) |  | `{}` |
+| 2026-12-08 | 11:10:57 | pqcf-reference | 27c758b+ | [yes](pqcf-reference-20261208-111057/) |  | `{}` |
+| 2026-12-08 | 11:22:37 | pqcf-reference | 87a4672+ | [yes](pqcf-reference-20261208-112237/) |  | `{}` |
+| 2026-12-08 | 11:43:06 | pqcf-reference | 2d7ca29 | [yes](pqcf-reference-20261208-114306/) |  | `{}` |
+| 2026-12-08 | 12:19:12 | pqcf-reference | 263cae8 | [yes](pqcf-reference-20261208-121912/) |  | `{}` |
+| 2026-12-08 | 13:03:30 | pqcf-reference | 3582edc+ | [yes](pqcf-reference-20261208-130330/) |  | `{}` |
+| 2026-12-08 | 14:37:14 | pqcf-reference | 388a02e | [yes](pqcf-reference-20261208-143714/) |  | `{}` |
 
 - `+` after the commit: the run was made with uncommitted changes in the working tree.
 - `≤` before the commit: a run from before the manifest existed; the commit is the latest one before the run

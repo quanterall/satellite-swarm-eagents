@@ -92,6 +92,16 @@ scenarios() ->
                    warning_h => #{default => 24, min => 1, max => 48},
                    miss0_m => #{default => 200.0, min => 10.0, max => 5000.0},
                    target_m => #{default => 2000.0, min => 500.0, max => 10000.0},
+                   object_layout => #{default => <<"spread">>, values => [<<"spread">>, <<"train">>],
+                                      description => <<"spread: one object per shell, far apart; train: a satellite and "
+                                                       "four more on its orbit 3.5 and 7 km ahead and behind, each "
+                                                       "managed alone and threatened by its own object (objects of "
+                                                       "them, passes two minutes apart): escapes planned side by side">>},
+                   neighbour_join => #{default => <<"agree">>, values => [<<"agree">>, <<"refuse">>],
+                                       description => <<"what the manager of a satellite in the way of an escape "
+                                                        "answers when asked to join it: refuse makes the threatened "
+                                                        "cluster plan again without it, accepting the farthest close "
+                                                        "approach an escape allows if it must">>},
                    neighbours => #{default => <<"none">>, values => [<<"none">>, <<"behind">>, <<"ahead">>, <<"both">>],
                                    description => <<"satellites on each threatened satellite's own orbit, neighbour_km "
                                                     "along the track: an escape drifts the satellite along its orbit, so "
@@ -125,6 +135,11 @@ scenarios() ->
                    shape => #{default => <<"line">>, values => [<<"line">>, <<"ring">>]},
                    disturbance => #{default => true, values => [true, false],
                                     description => <<"a thruster misfire on one member of the first formation, two orbits in">>},
+                   chief_failure_at_s => #{default => 0, min => 0, max => 31536000,
+                                           description => <<"simulated seconds after the start when the first "
+                                                            "formation's reference loses its propulsion; the manager "
+                                                            "finds it from the telemetry and makes the member nearest "
+                                                            "the centre the reference; 0: never">>},
                    relocate_at_s => #{default => 0, min => 0, max => 31536000,
                                       description => <<"simulated seconds after the start when every formation moves "
                                                        "along its orbit; 0: never">>},
@@ -303,6 +318,7 @@ provision(Id, Scenario, #{population := N, rate := Rate, planes_per_shell := Pl,
                                                 shape => binary_to_atom(maps:get(shape, P)),
                                                 disturbance => maps:get(disturbance, P),
                                                 relocate_at_s => maps:get(relocate_at_s, P),
+                                                chief_failure_at_s => maps:get(chief_failure_at_s, P, 0),
                                                 relocate_km => float(maps:get(relocate_km, P)),
                                                 relocate_orbits => maps:get(relocate_orbits, P),
                                                 reshape_at_s => maps:get(reshape_at_s, P),
@@ -317,6 +333,8 @@ provision(Id, Scenario, #{population := N, rate := Rate, planes_per_shell := Pl,
                                           owners => maps:get(owners, P, <<"light">>),
                                           approve_after_s => maps:get(approve_after_s, P, 120),
                                           neighbours => binary_to_atom(maps:get(neighbours, P, <<"none">>)),
+                                          neighbour_join => binary_to_atom(maps:get(neighbour_join, P, <<"agree">>)),
+                                          object_layout => binary_to_atom(maps:get(object_layout, P, <<"spread">>)),
                                           neighbour_km => float(maps:get(neighbour_km, P, 3.5)),
                                           object_sigma_m => float(maps:get(object_sigma_m, P, 0.0)),
                                           decision => binary_to_atom(maps:get(decision, P, <<"miss">>)),

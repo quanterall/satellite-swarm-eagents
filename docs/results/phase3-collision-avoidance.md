@@ -99,7 +99,8 @@ harness, 6 December 2026:
 - **The threatened satellite moves first**; the rest of the cluster follows once its burn is accepted. A follower
   refused for now (a station-keeping burn running) is commanded again later.
 - **Back to the slot after the pass:** three burns per satellite that moved. Measured at 1,000 satellites, 1,200x:
-  1.6 m, 36 m and 84 m from where each cluster's satellites would have been without any maneuver.
+  1.6 m, 36 m and 84 m from where each cluster's satellites would have been without any maneuver (measured again
+  and corrected on 8 December: [below](#back-to-the-slot-measured-and-corrected-8-december-2026)).
 - **Station keeping** as an option, and the objects' current state in the answers.
 
 So two items below are done in the engine but not in this harness. What stays open there: the clusters' maneuvers
@@ -145,5 +146,85 @@ The first row is in the ordinary constellation with no placed neighbours: before
 such a conflict. A first version counted passes that were already close without any maneuver (planes of a shell cross
 at the same altitude), rejected both directions and moved 7 other satellites for nothing; fixed.
 
-Not yet checked: that the satellites that joined come back to their slots as the cluster does (the return uses the
-same mechanism, but it was not measured); several objects at once; refusal by the other manager.
+Refusal by the other manager: see [below](#when-the-other-manager-refuses-8-december-2026). (Several objects at once: six, in
+[phase5](phase5-perturbations.md#collision-avoidance-on-the-same-physics-8-december-2026). The return of the satellites
+that joined: next section.)
+
+## Escapes planned side by side: a train (8 December 2026)
+
+An external review asked for several neighbouring clusters with overlapping avoidance. The constellation's own
+clusters are hundreds of kilometres apart, so their escapes cannot meet. Run parameter `object_layout` `train` makes
+them meet: the threatened satellite and four more on its own orbit, 3.5 and 7 km ahead and behind, each managed alone
+(a satellite of no management cluster now moves alone). Each is threatened by an object of its own, the passes two
+minutes apart. Since all five share one orbit, each object passes close to several of them. The engine samples every
+pair's distance at every tick (`/conjunctions` `train`, the summary's `train`).
+
+Measured, five objects, 1,000 satellites, 600x, repeatable, 10 simulated hours:
+
+| | No perturbations | J2 and drag |
+|---|---|---|
+| conjunctions found | 17 | 17 |
+| resolved / escalated (passes left short of the 2 km target) | 8 / 2 (922 m, 1,003 m) | 6 / 4 (901–1,727 m) |
+| the train's closest two satellites | **393 m** | 1,999 m |
+
+**What this shows.** Each plan checks its escape against the neighbours' orbits as they are, not against the escapes
+they are planning at the same time, and not against the other objects' passes. So a satellite escaping its own object
+can come closer to another object's pass, which caused the escalations. Two satellites escaping at once can also drift
+towards each other: 393 m.
+
+**A fix tried and not kept.** The planner was given each neighbour's trajectory after the burn it had already been
+commanded, and the other debris objects as satellites it may not come close to. That made it worse: escalations fell
+to 0 and 1, but the train's closest two came to **4 m** (no perturbations) and 646 m (J2 and drag), during the escapes,
+not the returns. With the other objects counted nearly every escape was blocked, the planner fell back on the escape
+with the farthest close approach, and satellites joined several escapes besides their own, which no plan saw together.
+Coordinating simultaneous escapes needs a design of its own: one plan per satellite at a time, or the escapes of a
+neighbourhood planned together.
+
+**A bug found by it.** A cluster's followers still busy (with a burn scheduled ahead, as every avoidance burn has been
+since the burns got a planned start) were tried again in a loop that nothing could end within a tick. In a repeatable
+run the clock waits for the manager, so the run froze at its first pass. They are now tried once a tick; an API test
+runs a train past its maneuvers.
+
+## When the other manager refuses (8 December 2026)
+
+Until now a satellite in the way of an escape always joined it. Run parameter `neighbour_join`: `agree` (default, as
+before) or `refuse`. With `refuse` the manager of each satellite asked to join declines (event
+`conjunction_coordinated` with `refused`). The threatened cluster then plans again with that satellite unable to
+move, and asks again if the new plan needs another one, at most three rounds. The planner's choice when every escape
+comes close to another satellite:
+
+1. the cheapest escape whose satellites in the way can all join;
+2. failing that, the escape whose closest new approach is farthest. It is taken, and the close approach is reported
+   (event `conjunction_coordinated` with `accepted_new_conjunctions`; in the plan `refused_by`, `new_conjunctions`,
+   `new_conjunction_min_m`).
+
+Measured, the case above with a neighbour ahead and one behind (1,000 satellites, 600x, repeatable):
+
+| `neighbour_join` | Perturbations | What happened | Debris miss | New close approach |
+|---|---|---|---|---|
+| `agree` | none | retrograde, the neighbour ahead joins | 2,200 m | none |
+| `refuse` | none | both refuse; retrograde, no one joins | 2,200 m | 1,007 m to the neighbour ahead (predicted) |
+| `refuse` | J2 and drag | the same | 2,198 m | 1,053 m (predicted) |
+
+The close approach to the neighbour is the plan's prediction, not measured at the pass. Taking it is a choice of the
+lesser risk (a kilometre from a controlled satellite against 200 m from debris). An operator might decide otherwise,
+and the satellites' owners are not asked. A test checks the planner's choice both ways.
+
+## Back to the slot, measured and corrected (8 December 2026)
+
+Measured for the first time with a satellite that joined (the case above with a neighbour ahead and one behind, 1,000
+satellites, 600x, repeatable): the joined neighbour came back with the cluster, but every satellite of the cluster,
+the neighbour included, ended **114.0 m** from where it would have been without any maneuver (115–116 m under J2 and
+drag). Three causes, each found by a run and corrected in turn:
+
+| Cause | Correction | Every satellite's offset after it (no perturbations / J2 and drag) |
+|---|---|---|
+| The return burns were made only with the screening passes, every 10 simulated minutes: each came up to 10 minutes late | at every tick, each commanded up to a minute ahead to start at its time | 53.7 m / 52.1 m |
+| The four burns (away, stop, back, stop) each leave an oscillation along the track of ~4 dv/n, here ~130 m; at arbitrary times they add up | the drift back starts a whole number of orbits after the burns that started the drift: then they cancel | 26.1 m / 29.9 m |
+| The drift back lasted one burn's length longer than the drift away | as long, start to start | **0.1 m / 3.1 m** (mean 2.1 m) |
+
+(The drift away is also measured from the avoidance burns' start, which since 8 December is after their command
+was accepted; the event `command_decided` carries `start_ns` now.) With six objects at once under J2 and drag the six
+clusters came back within 3.1–19.3 m (means 2.0–12.4 m). An API test checks a return within 10 m. In the wall-timer
+mode (`repeatable: false`) a tick is half a second of wall time, at 600x five simulated minutes, and the burns can
+still come late by up to four of those minutes: not measured.

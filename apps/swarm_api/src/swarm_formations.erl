@@ -106,7 +106,7 @@ handle_call({configure, Cfg}, _From, _S) ->
     {reply, ok, (empty())#{on => true, t0 => T0, cfg => Cfg,
                            formations => maps:from_list([{Id, F} || #{id := Id} = F <- Fs])}};
 handle_call(reset, _From, _S) ->
-    erase(nav_err), [erase(K) || {{slot, _} = K, _} <- get()],
+    erase(nav_err), erase(nav_nees), [erase(K) || {{slot, _} = K, _} <- get()],
     ets:delete_all_objects(?CONSENT), {reply, ok, empty()};
 %% at the stop, while the satellites still exist: what list/0 answers from then on
 handle_call(freeze, _From, #{formations := Fs} = S) ->
@@ -116,8 +116,9 @@ handle_call(list, _From, #{formations := Fs} = S) ->
     {reply, [public(F) || {_, F} <- lists:sort(maps:to_list(Fs))], S};
 handle_call({of_sat, Sat}, _From, #{formations := Fs} = S) ->
     {reply, case [{F, R} || {_, #{chief := C, members := Ms} = F} <- maps:to_list(Fs),
-                            R <- [case C of Sat -> chief; _ -> member end],
-                            C =:= Sat orelse lists:any(fun(#{sat := I}) -> I =:= Sat end, Ms)] of
+                            R <- [case C of Sat -> chief; _ -> case lists:member(Sat, maps:get(lost, F, [])) of
+                                                                     true -> lost; false -> member end end],
+                            C =:= Sat orelse R =:= lost orelse lists:any(fun(#{sat := I}) -> I =:= Sat end, Ms)] of
                 [{#{id := Id, chief := C, members := Ms, last := L}, Role}] ->
                     #{formation_id => Id, role => Role, reference => C,
                       target => case [M || #{sat := I} = M <- Ms, I =:= Sat] of [M] -> maps:without([sat], M); _ -> null end,
@@ -130,7 +131,13 @@ handle_call(summary, _From, #{formations := Fs, stats := St0} = S) ->
                  St0#{nav_pos_rms_m => math:sqrt(Sp / N), nav_vel_rms_mmps => 1000 * math:sqrt(Sv / N),
                       nav_pos_max_m => Mp, nav_vel_max_mmps => 1000 * Mv, nav_estimates => N,
                       nav_fit_used => get_n(nav_fit_used), nav_fit_rejected => get_n(nav_fit_rejected),
-                      nav_fit_short => get_n(nav_fit_short), nav_res_max_m => case get(nav_res_max) of undefined -> 0.0; X -> X end};
+                      nav_fit_short => get_n(nav_fit_short), nav_res_max_m => case get(nav_res_max) of undefined -> 0.0; X -> X end,
+                      %% how honest the fits' covariance is: the mean normalised error squared (3
+                      %% if honest), the share beyond its 95% bound (5% if honest), and the
+                      %% position sigma the fits reported
+                      nav_nees_pos_mean => case get(nav_nees) of {K, Sn, _, _} when K > 0 -> Sn / K; _ -> null end,
+                      nav_nees_pos_out95 => case get(nav_nees) of {K, _, O, _} when K > 0 -> O / K; _ -> null end,
+                      nav_sigma_pos_m => case get(nav_nees) of {K, _, _, Ss} when K > 0 -> math:sqrt(Ss / K); _ -> null end};
              _ -> St0
          end,
     Ls = [L || {_, #{last := L}} <- maps:to_list(Fs), map_size(L) > 0],
@@ -240,7 +247,7 @@ tick(S0) ->
     end.
 
 tick_at(Now, S0) ->
-    sample(Now, plan(Now, maneuvers(Now, observe(Now, burns(Now, disturb(Now, operator(Now, S0))))))).
+    sample(Now, plan(Now, maneuvers(Now, observe(Now, burns(Now, leaders(Now, chief_fault(Now, disturb(Now, operator(Now, S0))))))))).
 
 disturb(Now, #{cfg := #{disturbance := true}, t0 := T0, formations := Fs} = S) ->
     {_, F} = hd(lists:sort(maps:to_list(Fs))),
@@ -253,6 +260,74 @@ disturb(Now, #{cfg := #{disturbance := true}, t0 := T0, formations := Fs} = S) -
         _ -> S
     end;
 disturb(_, S) -> S.
+
+%% the scripted loss of a reference (run parameter chief_failure_at_s): the first
+%% formation's chief's propulsion fails. The manager is not told; it finds out from the
+%% satellite's telemetry (leaders/2).
+chief_fault(Now, #{cfg := #{chief_failure_at_s := At}, t0 := T0, formations := Fs} = S)
+  when is_number(At), At > 0 ->
+    case {Now - T0 >= round(At * ?S), maps:get(chief_failed, S, false)} of
+        {true, false} ->
+            {_, #{id := Fid, chief := Ch}} = hd(lists:sort(maps:to_list(Fs))),
+            ok = sat_owner:inject_fault(swarm:whereis(Ch), propulsion),
+            swarm_events:emit(formation_disturbance, warning, [Fid, Ch], #{kind => propulsion_failure}),
+            S#{chief_failed => true};
+        _ -> S
+    end;
+chief_fault(_, S) -> S.
+
+%% A reference that can no longer manoeuvre (its telemetry shows a propulsion fault, or it
+%% left active service) is replaced: the member nearest the formation's centre becomes the reference
+%% and every target is re-expressed relative to it (swarm_formation:rereference/2: the
+%% difference of two of these relative orbits is again one, so no burn is needed). The
+%% old reference, uncontrolled now, stays in the separation checks as `lost`. As the
+%% offline harness did (phase4-formation.md, SFF-005), here in the engine.
+leaders(Now, #{formations := Fs, pending := P0} = S) ->
+    {Fs1, P1} = maps:fold(fun(Fid, #{chief := Ch, members := Ms} = F, {Acc, P}) ->
+        case can_lead(Ch) of
+            true -> {Acc, P};
+            false when length(Ms) < 2 -> {Acc, P};
+            false ->
+                {F1, New} = rereference(Now, F),
+                swarm_events:emit(formation_reference_changed, warning, [Fid, New, Ch],
+                                  #{reason => reason(Ch), new_reference => New, lost => Ch}),
+                %% the old reference's burns, and the new one's as a member, are dropped
+                {Acc#{Fid := F1}, [B || {_, Sat, _, _, _} = B <- P, Sat =/= Ch, Sat =/= New]}
+        end end, {Fs, P0}, Fs),
+    S#{formations := Fs1, pending := P1}.
+
+can_lead(Id) ->
+    case swarm:whereis(Id) of
+        undefined -> false;
+        Pid -> case catch sat_owner:status(Pid) of
+                   #{lifecycle := L} when L =:= failed; L =:= disposed; L =:= retiring -> false;
+                   #{alerts := As} -> not lists:member(propulsion_fault, As);
+                   _ -> false
+               end
+    end.
+
+reason(Id) ->
+    case catch sat_owner:status(swarm:whereis(Id)) of
+        #{lifecycle := L} when L =:= failed; L =:= disposed; L =:= retiring -> L;
+        #{alerts := As} -> case lists:member(propulsion_fault, As) of true -> propulsion_fault; false -> unknown end;
+        _ -> unreachable
+    end.
+
+rereference(Now, #{id := Fid, chief := Old, members := Ms} = F) ->
+    %% the member nearest the centre: its relative orbit the smallest
+    {_, New} = lists:min([{math:sqrt(Y * Y + R * R), Sat} || #{sat := Sat, yc := Y, rho := R} <- Ms]),
+    [#{yc := Yn} = Nm] = [M || #{sat := Sat} = M <- Ms, Sat =:= New],
+    Bn = maps:get(xc_bias_m, Nm, 0.0),
+    %% the drift offsets too are relative to the reference
+    Ms1 = [M#{xc_bias_m => maps:get(xc_bias_m, M, 0.0) - Bn} || M <- swarm_formation:rereference(Ms, New)],
+    %% the formation's slot follows its new reference: the old slot moved along the track
+    %% to the new reference's centre
+    Slot = swarm_relative:from_curv(slot(Now, F), {0.0, Yn, 0.0}, {0.0, 0.0, 0.0}),
+    put({slot, Fid}, {Now, Slot}),
+    {F#{chief := New, members := Ms1, lost => [Old | maps:get(lost, F, [])],
+        %% the navigation fits were relative to the old reference: they start again
+        obs => #{}, imp => #{},
+        propellant0 := maps:remove(New, maps:get(propellant0, F))}, New}.
 
 %% scheduled burns due before the next tick or the one after, sent with their exact
 %% start: a tick is ?TICK_MS of wall time, at 600x five simulated minutes, and a burn
@@ -336,7 +411,9 @@ plan(Now, #{formations := Fs, pending := P, t0 := T0, stats := St} = S) ->
                                                                     feed_forward(Now0, F, M), Tf, #{})],
                 %% the formation's own separation check before the burns are commanded
                 Scheduled = [B || {_, Sat, _, _, Fx} = B <- P, Fx =:= Fid, lists:member(Sat, [I || #{sat := I} <- Ms])],
-                Burns = separation_guard(Now0, Nm, Per, Fid, maps:to_list(Rels), Scheduled, Burns0),
+                %% a lost reference, uncontrolled, is watched as well
+                Lost = [{L, swarm_relative:to_curv(ChS, state(L, Now0))} || L <- maps:get(lost, F, [])],
+                Burns = separation_guard(Now0, Nm, Per, Fid, maps:to_list(Rels) ++ Lost, Scheduled, Burns0),
                 {SlotBurns, SlotBias} = slot_burns(Now0, F, ChS, BusySlot),
                 {FAcc#{Fid := F#{last_plan := Tp, members := Ms1, slot_bias => SlotBias}}, NAcc ++ Burns ++ SlotBurns, C + 1}
         end end, {Fs, [], 0}, Fs),
@@ -364,7 +441,7 @@ sample(Now, #{formations := Fs, t0 := T0, stats := St} = S) ->
                               || {#{sat := Sat} = M, {_, St0}} <- lists:zip(Ms, States)]),
         %% the least separation since the last sample, not only now: each pair's closest
         %% approach over the interval, from their states now (coasting back)
-        All = [trajectory(X) || X <- [ChS | [X || {_, X} <- States]]],
+        All = [trajectory(X) || X <- [ChS | [X || {_, X} <- States]] ++ [state(L, Now) || L <- maps:get(lost, F, [])]],
         Sep = lists:min([interval_min(A, B) || {I, A} <- lists:enumerate(All), {J, B} <- lists:enumerate(All), I < J]),
         Off = maps:fold(fun(Sat, E, O) ->
                             case {E > ?OFF_M, maps:is_key(Sat, O)} of
@@ -484,6 +561,21 @@ nav_error({{X, Y, Z}, {U, V, W}} = Est, {{Xt, Yt, Zt}, {Ut, Vt, Wt}}) ->
     Ev = math:sqrt((U - Ut) * (U - Ut) + (V - Vt) * (V - Vt) + (W - Wt) * (W - Wt)),
     {N, Sp, Sv, Mp, Mv} = case get(nav_err) of undefined -> {0, 0.0, 0.0, 0.0, 0.0}; Acc -> Acc end,
     put(nav_err, {N + 1, Sp + Ep * Ep, Sv + Ev * Ev, max(Mp, Ep), max(Mv, Ev)}),
+    %% the fit's own covariance against its actual error (the normalised error squared,
+    %% 3 on average for an honest position covariance; above 7.8 in 5% of cases)
+    case erase(nav_last_cov) of
+        Cov when is_list(Cov) ->
+            Pc = [lists:sublist(Row, 3) || Row <- lists:sublist(Cov, 3)],
+            case swarm_navfilter:lsq(lists:zip(Pc, [X - Xt, Y - Yt, Z - Zt])) of
+                {ok, Sol, _} ->
+                    Nees = lists:sum([A * B || {A, B} <- lists:zip(Sol, [X - Xt, Y - Yt, Z - Zt])]),
+                    {K, Sn, Out, Ss} = case get(nav_nees) of undefined -> {0, 0.0, 0, 0.0}; A0 -> A0 end,
+                    put(nav_nees, {K + 1, Sn + Nees, Out + case Nees > 7.815 of true -> 1; false -> 0 end,
+                                   Ss + lists:nth(1, lists:nth(1, Pc)) + lists:nth(2, lists:nth(2, Pc)) + lists:nth(3, lists:nth(3, Pc))});
+                singular -> ok
+            end;
+        _ -> ok
+    end,
     Est.
 
 %% the member's relative state for planning: exact, or fitted (falling back on the
@@ -494,9 +586,9 @@ estimate(Nav, Nm, F, Sat, Tf, Rel) ->
     Imp = maps:get(Sat, maps:get(imp, F, #{}), []),
     #{rel_m := Sig} = swarm_nav:sigma(Nav),
     %% with the simulation's own physics (J2, drag at the nominal coefficient)
-    case swarm_navfilter:fit_physics(swarm_perturb:enabled(), Nm, Obs, Imp, Tf) of
-        {ok, Est, Res} when Res < 3 * Sig + 1.0 -> count(nav_fit_used), Est;
-        {ok, _, Res} -> count(nav_fit_rejected), put(nav_res_max, max(Res, case get(nav_res_max) of undefined -> 0.0; X -> X end)), Rel;
+    case swarm_navfilter:fit_physics_cov(swarm_perturb:enabled(), Nm, Obs, Imp, Tf) of
+        {ok, Est, Res, Cov} when Res < 3 * Sig + 1.0 -> count(nav_fit_used), put(nav_last_cov, Cov), Est;
+        {ok, _, Res, _} -> count(nav_fit_rejected), put(nav_res_max, max(Res, case get(nav_res_max) of undefined -> 0.0; X -> X end)), Rel;
         _ -> count(nav_fit_short), Rel
     end.
 
@@ -777,6 +869,8 @@ public(#{id := Id, chief := C, members := Ms, shape := Sh, last := L, history :=
       min_separation_m => maps:get(min_sep_m, L, null), members_off => maps:keys(Off),
       burns => #{accepted => Ok, refused => Rf}, history => lists:reverse(H),
       slot_offset_m => maps:get(slot_offset_m, L, null),
+      %% references replaced (their propulsion failed): no longer controlled, still watched
+      lost => maps:get(lost, F, []),
       %% the time of the members' errors and positions (the last sample)
       sample_ns => maps:get(t_ns, L, null),
       maneuver => maneuver_public(maps:get(relocation, F, undefined), maps:get(reshape, F, undefined)),

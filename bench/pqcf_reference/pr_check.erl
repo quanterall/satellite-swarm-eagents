@@ -13,6 +13,13 @@
 %%   PQCF-003  a formation member's position relative to its reference (1 km apart), J2
 %%   PQCF-004  convergence: the engine in 10, 30, 60 and 300 s steps, J2, 600 km
 %%   PQCF-005  J2's energy (kinetic plus the potential with J2) kept by the engine
+%%   PQCF-006  J2 and drag across the density table's bands: an orbit from 380 to 620 km
+%%             (crossing the bands' edges at 400, 450, 500 and 600 km twice an orbit), and
+%%             circular orbits on two edges (450 and 500 km). The reference switches band
+%%             where the orbit crosses an edge: 60 s segments, and a segment that ends in
+%%             another band is cut at the crossing, found by bisection to a millisecond
+%%             (with fixed segments in the band of their start, the reference itself moved
+%%             by 36 cm at 60 s and 5 cm between 20 and 10 s)
 %%   PQCF-007  J2 and drag, 470 km (one band of the density table, its exponential
 %%             integrated by the reference too), 30 s and 300 s steps (the fourth-order
 %%             splitting has a negative middle step, which drag, dissipative, could mind)
@@ -20,7 +27,9 @@
 %%             to a day; the engine's swarm_physics (thrust by RK4, J2 by the splitting)
 %%             against the reference integrating gravity, J2 and thrust together (the mass
 %%             falling as the propellant burns)
-%% The first, secular J2 model was 820 km off after a day here (docs/results/verification-pqcf.md).
+%% (History, not what is checked: the engine's first J2 model, which applied only J2's secular
+%% rates and was replaced on 7 December 2026, was 820 km off after a day here;
+%% docs/results/verification-pqcf.md.)
 -module(pr_check).
 -export([main/1]).
 
@@ -38,11 +47,12 @@ limits() ->
       'PQCF-003' => 1.0e-3,          %% 0.046 mm
       'PQCF-004' => 0.25,            %% 5.9 cm at 30 s and longer steps (substeps of at most 30 s)
       'PQCF-005' => 1.0e-9,          %% 9e-11 at worst
+      'PQCF-006' => 0.25,            %% 11.9 cm (380-620 km), 7.3 cm on an edge
       'PQCF-007' => 0.25,            %% 6.9 cm at 30 s
       'PQCF-008' => 0.05}.           %% 8 mm after a day
 
 main([Out]) ->
-    Checks = [pqcf001(), pqcf002(), pqcf003(), pqcf004(), pqcf005(), pqcf007(), pqcf008()],
+    Checks = [pqcf001(), pqcf002(), pqcf003(), pqcf004(), pqcf005(), pqcf006(), pqcf007(), pqcf008()],
     L = limits(),
     Judged = [C#{limit => maps:get(Id, L), result => case V =< maps:get(Id, L) of true -> pass; false -> fail end}
               || #{id := Id, worst := V} = C <- Checks],
@@ -153,6 +163,59 @@ pqcf005() ->
     Rows = [#{alt_km => A, inc_rad => I, relative_drift => abs((E(engine(j2, null, S, ?DAY, 30.0)) - E(S)) / E(S))}
             || {A, I, S} <- matrix()],
     check('PQCF-005', <<"J2's energy kept, relative drift over a day, 12 orbits">>, Rows, relative_drift).
+
+pqcf006() ->
+    Re = swarm_orbit:earth_radius(), Mu = swarm_orbit:mu(),
+    %% perigee 380 km, apogee 620 km, at the perigee on the equator's node, 0.9 rad
+    Rp = Re + 380.0e3, A = Re + 500.0e3,
+    Vp = math:sqrt(Mu * (2 / Rp - 1 / A)),
+    I = 0.9,
+    Ecc = {{Rp, 0.0, 0.0}, {0.0, Vp * math:cos(I), Vp * math:sin(I)}},
+    Orbits = [{<<"380-620 km">>, Ecc},
+              {<<"450 km, on an edge">>, swarm_orbit:circular(450000.0, 0.9, 0.3, 0.0)},
+              {<<"500 km, on an edge">>, swarm_orbit:circular(500000.0, 0.9, 0.3, 0.0)}],
+    B = swarm_perturb:ballistic(null),
+    Rows = [#{orbit => Name, error_m => dist(engine(j2_drag, null, S, ?DAY, 30.0), banded(B, S, ?DAY, 60.0))}
+            || {Name, S} <- Orbits],
+    check('PQCF-006', <<"J2 and drag across the density bands (380-620 km; 450, 500 km), a day">>, Rows, error_m).
+
+%% the reference with drag in the band the orbit is in, switching where it crosses an edge
+banded(B, S0, T, Seg) -> banded(B, S0, 0.0, T, Seg).
+
+banded(_, S, T0, T, _) when T0 >= T - 1.0e-9 -> S;
+banded(B, S, T0, T, Seg) ->
+    Band = density_band(alt_km(S)),
+    T1 = min(T, T0 + Seg),
+    Fly = fun(Tx) -> reference([gravity(), j2(), drag(B, Band)], S, T0, Tx) end,
+    S1 = Fly(T1),
+    case density_band(alt_km(S1)) of
+        Band -> banded(B, S1, T1, T, Seg);
+        _ ->
+            Tc = crossing(Fly, Band, T0, T1, 16),
+            banded(B, Fly(Tc), Tc, T, Seg)
+    end.
+
+%% the time in (Lo, Hi] the orbit leaves Band, to (Hi - Lo) / 2^K (60 s / 65,536: 1 ms)
+crossing(_, _, _, Hi, 0) -> Hi;
+crossing(Fly, Band, Lo, Hi, K) ->
+    Mid = (Lo + Hi) / 2,
+    case density_band(alt_km(Fly(Mid))) of
+        Band -> crossing(Fly, Band, Mid, Hi, K - 1);
+        _ -> crossing(Fly, Band, Lo, Mid, K - 1)
+    end.
+
+alt_km({R, _}) -> (swarm_orbit:norm(R) - swarm_orbit:earth_radius()) / 1000.
+
+%% the band of the density table (swarm_perturb:density/1) an altitude is in, km
+density_band(H) ->
+    Bands = [{1000, 3.019e-15, 268.00}, {900, 5.245e-15, 181.05}, {800, 1.170e-14, 124.64},
+             {700, 3.614e-14, 88.667}, {600, 1.454e-13, 71.835}, {500, 6.967e-13, 63.822},
+             {450, 1.585e-12, 60.828}, {400, 3.725e-12, 58.515}, {350, 9.518e-12, 53.298},
+             {300, 2.418e-11, 53.628}],
+    case [X || {H0, _, _} = X <- Bands, H >= H0] of
+        [X | _] -> X;
+        [] -> lists:last(Bands)
+    end.
 
 pqcf007() ->
     S = swarm_orbit:circular(470000.0, 0.9, 0.3, 0.0),

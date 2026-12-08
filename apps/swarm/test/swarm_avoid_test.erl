@@ -91,6 +91,32 @@ coordination_test_() ->
         ?assert(A >= 2000.0)
     end}.
 
+%% every escape blocked: the one whose satellites in the way can join is taken; when none
+%% can (their managers refused: given without their full state), the one whose closest
+%% new approach is farthest, reported in new_conjunctions
+refused_test_() ->
+    {timeout, 180, fun() ->
+        %% an object on a faster orbit (as alternative_test_): both directions clear it
+        {R, V} = Sat = swarm_orbit:circular(550000.0, 0.9, 0.3, 1.0),
+        {ok, Rt, Vt, _} = swarm_orbit:propagate(R, V, 86400.0),
+        U = swarm_orbit:unit(Rt),
+        {ok, Ro0, Vo0, _} = swarm_orbit:propagate(swarm_orbit:add(Rt, swarm_orbit:scale(200.0, U)),
+                                                  swarm_orbit:scale(1.015, rotate(Vt, U, 0.9)), -86400.0),
+        Req = #{sats => [{<<"s">>, sat_state(Sat)}], object => {Ro0, Vo0}, tca_s => 86400.0,
+                target_m => 2000.0, horizon_s => 90000.0, step_s => 60.0},
+        {Rb, Vb} = neighbour(Sat, -1, 4.0),        %% behind: in the way of prograde
+        {Ra, Va} = neighbour(Sat, 1, 4.0),         %% ahead: in the way of retrograde
+        %% the one behind refused, the one ahead may join: retrograde, the one ahead joins
+        {ok, #{direction := retrograde, yield := [#{sat := <<"a">>}], new_conjunctions := []}} =
+            swarm_avoid:plan(Req#{others => [{<<"b">>, Rb, Vb}, {<<"a">>, sat_state({Ra, Va})}]}),
+        %% both refused: no one joins, the close approach is accepted and reported
+        {ok, #{yield := [], new_conjunctions := [#{miss_m := M}], rejected := Rej}} =
+            swarm_avoid:plan(Req#{others => [{<<"b">>, Rb, Vb}, {<<"a">>, Ra, Va}]}),
+        Farthest = lists:max([lists:min([X || #{miss_m := X} <- Cs]) || #{conflicts := Cs} <- Rej]),
+        ?assertEqual(Farthest, M),
+        ?assert(M > 10.0)
+    end}.
+
 %% with two possible maneuvers, the one that creates no new conjunction is taken
 alternative_test_() ->
     {timeout, 120, fun() ->

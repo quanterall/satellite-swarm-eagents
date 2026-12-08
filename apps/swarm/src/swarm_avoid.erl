@@ -92,8 +92,19 @@ plan(#{sats := Sats, object := Obj, tca_s := Tca, target_m := Target, horizon_s 
                     [{Dv1, Dir1, []} | _] -> {Dv1, Dir1, [], [#{direction => D2, dv_mps => V2, conflicts => C2}
                                                               || {V2, D2, C2} <- Checked, C2 =/= []]};
                     [] ->
-                        [{Dv1, Dir1, Conf} | _] = Checked,
+                        %% every escape comes close to another satellite: the cheapest whose
+                        %% satellites in the way can all join (those given with their full state;
+                        %% one whose manager refused is given as {Id, R, V}); failing that, the
+                        %% one whose closest new approach is farthest (reported, not hidden)
                         Full = maps:from_list([{Id, St} || {Id, St} <- Others, is_map(St)]),
+                        Joinable = [C || {_, _, Conf} = C <- Checked,
+                                         lists:all(fun(#{other := O}) -> is_map_key(O, Full) end, Conf)],
+                        {Dv1, Dir1, Conf} =
+                            case Joinable of
+                                [J | _] -> J;
+                                [] -> element(2, lists:max([{lists:min([M || #{miss_m := M} <- Cf]), C}
+                                                            || {_, _, Cf} = C <- Checked]))
+                            end,
                         {Dv1, Dir1, lists:usort([O || #{other := O} <- Conf, is_map_key(O, Full)]),
                          [#{direction => D2, dv_mps => V2, conflicts => C2} || {V2, D2, C2} <- Checked]}
                 end,

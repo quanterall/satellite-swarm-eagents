@@ -40,7 +40,7 @@
 -behaviour(gen_server).
 
 -export([operator_step/3]).
--export([start_link/0, configure/1, reset/0, at/1, freeze/0, events/1, passes/0, objects/0, summary/0, agent_runs/1,
+-export([start_link/0, configure/1, reset/0, at/1, train/0, freeze/0, events/1, passes/0, objects/0, summary/0, agent_runs/1,
          owner_counts/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
 
@@ -77,7 +77,16 @@ objects() -> [maps:with([id, epoch_ns, pos_m, vel_mps, target], X) || X <- snap(
 summary() ->
     E = snap(events, #{}),
     #{objects => length(snap(objects, [])), events => maps:size(E),
-      by_status => count_by(fun(#{response_status := St}) -> St end, maps:values(E))}.
+      by_status => count_by(fun(#{response_status := St}) -> St end, maps:values(E)),
+      train => train()}.
+
+%% the train's least distances so far (object_layout train), null without one
+train() ->
+    case snap(train, #{}) of
+        M when map_size(M) =:= 0 -> null;
+        M -> #{min_m => round(lists:min(maps:values(M))),
+               pairs => [#{a => A, b => B, min_m => round(D)} || {{A, B}, D} <- lists:sort(maps:to_list(M))]}
+    end.
 
 snap(K, Default) ->
     case ets:whereis(?AGENTS) of
@@ -86,7 +95,8 @@ snap(K, Default) ->
     end.
 
 snapshot(#{events := E, passes := P, objects := O} = S) ->
-    ets:insert(?AGENTS, [{{snapshot, events}, E}, {{snapshot, passes}, P}, {{snapshot, objects}, O}]),
+    ets:insert(?AGENTS, [{{snapshot, events}, E}, {{snapshot, passes}, P}, {{snapshot, objects}, O},
+                         {{snapshot, train}, maps:get(train_min, S, #{})}]),
     S.
 
 %% a satellite's last owner-agent runs (owners = eagent), newest first
@@ -117,7 +127,15 @@ empty() -> #{on => false, objects => [], events => #{}, passes => [], last_ns =>
 handle_call({configure, Cfg}, _From, _S) ->
     #{sim_ns := T0} = swarm_clock:now(),
     Sigma = float(maps:get(object_sigma_m, Cfg, 0.0)),
-    Objs = [catalogued(O, Sigma) || O <- place(maps:get(objects, Cfg), maps:get(warning_h, Cfg) * 3600, maps:get(miss0_m, Cfg))],
+    Win = maps:get(warning_h, Cfg) * 3600,
+    {Placed, Train} = case maps:get(object_layout, Cfg, spread) of
+        train -> train(maps:get(objects, Cfg), Win, maps:get(miss0_m, Cfg), T0);
+        spread -> {place(maps:get(objects, Cfg), Win, maps:get(miss0_m, Cfg)), []}
+    end,
+    Objs = [catalogued(O, Sigma) || O <- Placed],
+    _ = Train =/= [] andalso
+        [swarm_events:emit(neighbour_placed, info, [Id, hd(Train)], #{along_track_m => D, train => true})
+         || {Id, D} <- train_offsets(Train)],
     persistent_term:put({?MODULE, pc}, #{sigma => Sigma, decision => maps:get(decision, Cfg, miss),
                                          threshold => float(maps:get(pc_threshold, Cfg, 1.0e-4)),
                                          hard_body_m => float(maps:get(hard_body_m, Cfg, 10.0))}),
@@ -128,8 +146,9 @@ handle_call({configure, Cfg}, _From, _S) ->
     persistent_term:put({?MODULE, owners}, maps:get(owners, Cfg, <<"light">>)),
     persistent_term:put({?MODULE, approve_after_s}, maps:get(approve_after_s, Cfg, 120)),
     persistent_term:put({?MODULE, lead_s}, ?LEAD_S),
+    persistent_term:put({?MODULE, neighbour_join}, maps:get(neighbour_join, Cfg, agree)),
     ets:delete_all_objects(?AGENTS),
-    {reply, ok, snapshot((empty())#{on => true, objects => Objs, t0 => T0, cfg => Cfg})};
+    {reply, ok, snapshot((empty())#{on => true, objects => Objs, t0 => T0, cfg => Cfg, train => Train})};
 handle_call(reset, _From, _S) -> ets:delete_all_objects(?AGENTS), {reply, ok, snapshot(empty())};
 handle_call(freeze, _From, S) -> {reply, ok, S#{on := false}};
 handle_call({at, Now}, _From, #{on := true, cfg := #{repeatable := true}} = S) ->
@@ -151,6 +170,45 @@ handle_info(tick, S) ->
 handle_info(_, S) -> {noreply, S}.
 
 %% -- placing the objects ---------------------------------------------------------
+
+%% A train (object_layout train): the first target and satellites on its own orbit
+%% 3.5 and 7 km ahead and behind, each managed alone (shell N, no management cluster),
+%% each threatened by an object of its own, the passes two minutes apart. Their escapes
+%% drift them along the orbit towards one another: each plan sees the others' orbits as
+%% they are, not their own escapes planned at the same time. {Objects, TrainIds}.
+train(N, W, Miss, T0) ->
+    [Base] = place(1, W, Miss),
+    Sat = maps:get(target, Base),
+    #{pos_m := R, vel_mps := V, mass_kg := M, propellant_kg := P} = sat_owner:physics_state(swarm:whereis(Sat)),
+    Others = [begin
+                  {ok, Rn, Vn, _} = swarm_orbit:propagate(R, V, Km * 1000 / swarm_orbit:norm(V)),
+                  Id = iolist_to_binary(io_lib:format("trn-~s-~s~.1fkm", [Sat, case Km > 0 of true -> "+"; false -> "" end, Km])),
+                  {ok, _} = swarm:start_sat(#{id => Id, shell => <<"N">>, plane => 0, cluster => 0, sim_ns => T0,
+                                              pos_m => Rn, vel_mps => Vn, mass_kg => M, propellant_kg => P,
+                                              battery_wh => 3000.0, temp_k => 290.0}),
+                  persistent_term:put({?MODULE, train_offset, Id}, Km * 1000),
+                  Id
+              end || Km <- [3.5, -3.5, 7.0, -7.0]],
+    Ids = [Sat | Others],
+    Objs = [begin
+                #{pos_m := Rs, vel_mps := Vs} = sat_owner:physics_state(swarm:whereis(Id)),
+                Tca = float(W + 120 * (K - 1)),
+                {Ro, Vo} = debris({Rs, Vs}, Tca, Miss, 0.9, 1.015),
+                #{id => iolist_to_binary(io_lib:format("obj-~3..0B", [K])), target => Id, epoch_ns => T0,
+                  pos_m => Ro, vel_mps => Vo, tca_s => Tca, miss0_m => Miss}
+            end || {K, Id} <- lists:enumerate(lists:sublist(Ids, max(1, min(N, 5))))],
+    {Objs, Ids}.
+
+train_offsets([_ | Others]) -> [{Id, persistent_term:get({?MODULE, train_offset, Id}, 0)} || Id <- Others].
+
+%% the train's satellites' least distances from one another, sampled at every tick: the
+%% outcome of escapes planned side by side
+train_watch(Now, #{train := [_, _ | _] = Ids} = S) ->
+    Pos = [{Id, maps:get(pos_m, state_at(swarm:whereis(Id), Now))} || Id <- Ids],
+    Pairs = [{{A, B}, swarm_orbit:norm(swarm_orbit:sub(Ra, Rb))} || {A, Ra} <- Pos, {B, Rb} <- Pos, A < B],
+    Old = maps:get(train_min, S, #{}),
+    S#{train_min => maps:from_list([{K, min(D, maps:get(K, Old, D))} || {K, D} <- Pairs])};
+train_watch(_, S) -> S.
 
 place(N, W, Miss) ->
     #{sim_ns := Now} = swarm_clock:now(),
@@ -272,10 +330,13 @@ tick(S0) ->
     end.
 
 tick_at(Now, #{last_ns := Last} = S0) ->
-    S = operator(Now, S0),
+    S = train_watch(Now, operator(Now, S0)),
     case Last =:= undefined orelse Now - Last >= ?SCREEN_S * ?S of
         true -> pass(Now, S#{last_ns := Now});
-        false -> S
+        %% the returns to the slot at every tick, not only with the passes: their burns are
+        %% timed (made only every 10 minutes, each came up to 10 minutes late, and the
+        %% satellites ended ~114 m from their slots)
+        false -> S#{events := returns(Now, maps:get(events, S))}
     end.
 
 eagent_owners() -> persistent_term:get({?MODULE, owners}, <<"light">>) =:= <<"eagent">>.
@@ -401,9 +462,14 @@ step(Now, #{followers_later := {Dir, [_ | _] = Later}, cluster := Cluster} = Ev,
     Tried = [{F, case busy_sat(Id) of true -> busy; false -> burn(Id, Cluster, Dir, D) end} || {Id, D} = F <- Later],
     Moved = length([x || {_, {accepted, _}} <- Tried]),
     Still = [F || {F, R} <- Tried, R =:= busy orelse (element(1, R) =/= accepted andalso not permanent(element(2, R)))],
-    step(Now, Ev#{followers_later := {Dir, Still}, followers_moved := maps:get(followers_moved, Ev, 0) + Moved},
-         Objs, Target, Sats);
-step(Now, #{tca_ns := Tca, object_a := Sat, object_b := Oid} = Ev, Objs, Target, _Sats) ->
+    %% the rest of the event's step, once: those still busy are tried again at the next
+    %% tick (going round again here, with nothing changed within the tick, never ended:
+    %% a follower with a burn scheduled ahead is busy until it has burned)
+    step_event(Now, Ev#{followers_later := {Dir, Still}, followers_moved := maps:get(followers_moved, Ev, 0) + Moved},
+               Objs, Target, Sats);
+step(Now, Ev, Objs, Target, Sats) -> step_event(Now, Ev, Objs, Target, Sats).
+
+step_event(Now, #{tca_ns := Tca, object_a := Sat, object_b := Oid} = Ev, Objs, Target, _Sats) ->
     Left = (Tca - Now) / ?S,
     Pid = swarm:whereis(Sat),
     Busy = (is_pid(Pid) andalso maps:get(active_burn, sat_owner:physics_state(Pid)) =/= undefined)
@@ -449,7 +515,9 @@ maneuver(Now0, #{object_a := Sat} = Ev, Obj, Target, Left0) ->
     Left = Left0 - (Now - Now0) / ?S,
     Cluster = maps:get(cluster_mgr, sat_owner:status(swarm:whereis(Sat))),
     %% the first time the whole cluster moves; later only the satellite that fell short
+    %% (a satellite of no management cluster, as a train's, moves alone)
     Members = case maps:get(attempts, Ev) of
+        _ when Cluster =:= undefined -> [Sat];
         0 -> lists:sort([Id || {Id, _} <- ets:tab2list(swarm_owners),
                                maps:get(cluster_mgr, sat_owner:status(swarm:whereis(Id))) =:= Cluster]);
         _ -> [Sat]
@@ -473,9 +541,17 @@ maneuver(Now0, #{object_a := Sat} = Ev, Obj, Target, Left0) ->
     %% for the drift a maneuver makes
     Others = neighbours_of(Members, States, Now, Left + 1800, L),
     %% planned with a 10% margin over the target
-    case plan_ahead(#{sats => States, object => at(Obj, Now), tca_s => Left, target_m => Target * 1.1,
-                      horizon_s => Left + 1800, step_s => 60.0, others => Others}, Now, Approval, 1) of
+    Req = #{sats => States, object => at(Obj, Now), tca_s => Left, target_m => Target * 1.1,
+            horizon_s => Left + 1800, step_s => 60.0},
+    {Planned, Refused} = joined_plan(Req, Others, Now, Approval, Ev),
+    case Planned of
         {{ok, #{direction := Dir, burns := Burns0, dv_mps := Dv} = Plan}, Delay} ->
+            %% close approaches the maneuver creates and no one could avoid (the satellites in
+            %% the way refused to join): reported with the plan
+            NewConj = maps:get(new_conjunctions, Plan, []),
+            _ = NewConj =/= [] andalso
+                swarm_events:emit(conjunction_coordinated, warning, [maps:get(event_id, Ev)],
+                                  #{accepted_new_conjunctions => [maps:with([sat, other, miss_m], C) || C <- NewConj]}),
             Yield = maps:get(yield, Plan, []),
             Burns = Burns0 ++ Yield,
             Refs1 = maps:merge(maps:from_list([{Id, {maps:get(pos_m, St), maps:get(vel_mps, St), Now}}
@@ -491,7 +567,12 @@ maneuver(Now0, #{object_a := Sat} = Ev, Obj, Target, Left0) ->
                                             delay_s => Delay, neighbours_screened => length(Others),
                                             joined => [I || #{sat := I} <- Yield],
                                             rejected => [D || #{direction := D} <- maps:get(rejected, Plan, [])],
-                                            new_conjunctions => length(maps:get(new_conjunctions, Plan, []))}},
+                                            refused_by => Refused,
+                                            new_conjunctions => length(NewConj),
+                                            new_conjunction_min_m => case NewConj of
+                                                                         [] -> null;
+                                                                         _ -> round(lists:min([M || #{miss_m := M} <- NewConj]))
+                                                                     end}},
                               planned, Now),
             %% the threatened satellite first; the rest of the cluster follows once its burn
             %% is accepted (one that cannot burn no longer moves the cluster for nothing)
@@ -505,6 +586,29 @@ maneuver(Now0, #{object_a := Sat} = Ev, Obj, Target, Left0) ->
             end;
         {{error, {no_safe_maneuver, _}}, _} ->
             emit_status(Ev, escalated, Now)
+    end.
+
+%% The plan; the satellites in the way of the chosen escape are asked to join it. Their
+%% manager agrees (neighbour_join agree, as before) or refuses (refuse): then the plan is
+%% made again with them unable to move, and it may have to accept a close approach to
+%% them (the farthest an escape allows). {PlanResult, Refused}.
+joined_plan(Req, Others, Now, Approval, Ev) ->
+    joined_plan(Req, Others, Now, Approval, Ev, persistent_term:get({?MODULE, neighbour_join}, agree), [], 3).
+
+joined_plan(Req, Others, Now, Approval, Ev, Policy, Refused0, K) ->
+    Res = plan_ahead(Req#{others => Others}, Now, Approval, 1),
+    case {Policy, Res} of
+        {refuse, {{ok, #{yield := [_ | _] = Y}}, _}} when K > 0 ->
+            Refused = [I || #{sat := I} <- Y],
+            [swarm_events:emit(conjunction_coordinated, warning, [maps:get(event_id, Ev), I],
+                               #{refused => true, reason => neighbour_manager_refused}) || I <- Refused],
+            Fixed = [case lists:member(Id, Refused) of
+                         true -> {Id, maps:get(pos_m, St), maps:get(vel_mps, St)};
+                         false -> O
+                     end || {Id, St} = O <- Others, is_map(St)]
+                    ++ [O || {_, _, _} = O <- Others],
+            joined_plan(Req, Fixed, Now, Approval, Ev, Policy, Refused0 ++ Refused, K - 1);
+        _ -> {Res, Refused0}
     end.
 
 %% The plan, its burns starting Lead seconds after Now (and after the owner agents'
@@ -568,7 +672,11 @@ return_step(Now, #{return := #{state := pending}, references := Refs, history :=
                  Net <- [lists:sum([sign(maps:get(direction, P)) * maps:get(duration_s, P) || #{payload := P} <- Bs])],
                  abs(Net) >= 1.0,
                  Sg <- [case Net > 0 of true -> 1; false -> -1 end],
-                 Tbar <- [lists:sum([T * maps:get(duration_s, P) || #{sim_time_ns := T, payload := P} <- Bs]) /
+                 %% from each burn's start: a burn planned ahead starts after its command was
+                 %% accepted (taken from the acceptance, the drift back lasted too long and
+                 %% every satellite ended ~114 m past its slot)
+                 Tbar <- [lists:sum([max(T, maps:get(start_ns, P, T)) * maps:get(duration_s, P)
+                                     || #{sim_time_ns := T, payload := P} <- Bs]) /
                           lists:sum([maps:get(duration_s, P) || #{payload := P} <- Bs])]]),
     note(Ev#{return := #{state => running, t_stop => Now, sats => Nets}, return_status => returning}, returning, Now);
 return_step(Now, #{return := #{state := running, sats := Sats} = R, cluster := Cluster, references := Refs} = Ev) ->
@@ -595,28 +703,43 @@ return_step(Now, #{return := #{state := running, sats := Sats} = R, cluster := C
     end;
 return_step(_, Ev) -> Ev.
 
-%% one satellite's next return burn, when due and nothing of it is in progress
-return_sat(Now, Id, Cluster, #{phase := P, next_at := At, sign := Sg, d := D} = X) when P < 4, Now >= At ->
+%% one satellite's next return burn, when due (or up to a minute before: it is commanded to
+%% start at its time) and nothing of it is in progress
+return_sat(Now, Id, Cluster, #{phase := P, next_at := At, sign := Sg, d := D} = X) when P < 4, Now >= At - 60 * ?S ->
     case busy_sat(Id) of
         true -> X;
         false ->
             Back = dir(-Sg), Fwd = dir(Sg),
             case P of
-                0 -> order(Id, Cluster, Back, D), X#{phase := 1, t_stop0 => Now, next_at := Now + round((D + 120) * ?S)};
-                1 -> order(Id, Cluster, Back, D),
+                %% each burn starts when it is due (At), not when it is found due
+                0 -> order(Id, Cluster, Back, D, At),
+                     %% the drift back starts a whole number of orbits after the burns that
+                     %% started the drift: then the four burns' oscillations (each leaves an
+                     %% ellipse ~4 dv/n along the track) cancel. Started as soon as the stop
+                     %% had ended, the satellites came back to some 50 m from their slots.
+                     T1 = max(Now, At) + round((D + 120) * ?S),
+                     Per = round(period(Id) * ?S),
+                     Tb = round(maps:get(tbar, X)),
+                     X#{phase := 1, t_stop0 => max(Now, At), next_at := Tb + Per * ceil((T1 - Tb) / Per)};
+                1 -> order(Id, Cluster, Back, D, At),
                      %% drift back as long as it drifted away (from the burns' mean time to the stop)
                      Away = maps:get(t_stop0, X, Now) - maps:get(tbar, X),
-                     X#{phase := 2, next_at := Now + round(max(0, Away) + D * ?S)};
-                2 -> order(Id, Cluster, Fwd, D), X#{phase := 3, next_at := Now + round((D + 120) * ?S)};
+                     X#{phase := 2, next_at := max(Now, At) + round(max(0, Away))};
+                2 -> order(Id, Cluster, Fwd, D, At), X#{phase := 3, next_at := max(Now, At) + round((D + 120) * ?S)};
                 3 -> X#{phase := 4}
             end
     end;
 return_sat(_, _, _, X) -> X.
 
-order(Id, Cluster, Dir, D) ->
+period(Id) ->
+    #{pos_m := R, vel_mps := V} = sat_owner:physics_state(swarm:whereis(Id)),
+    A = -swarm_orbit:mu() / (2 * swarm_orbit:energy(R, V)),
+    2 * math:pi() * math:sqrt(A * A * A / swarm_orbit:mu()).
+
+order(Id, Cluster, Dir, D, At) ->
     case eagent_owners() of
         true -> ask(Id, Cluster, Dir, D, 0, <<"the debris object has passed; to bring the satellite back to its slot">>);
-        false -> burn(Id, Cluster, Dir, D)
+        false -> burn(Id, Cluster, Dir, D, At)
     end.
 
 busy_sat(Id) ->

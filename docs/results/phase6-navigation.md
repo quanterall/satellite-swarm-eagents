@@ -4,6 +4,47 @@
 `swarm_navfilter` (the estimate), the formation manager (`swarm_formations`). Run parameter `navigation`: `exact`
 (default, as before), `dgnss`, `gnss`. Suggested by two external reviews: until now the managers read exact states.
 
+## Correction (8 December 2026): the gnss failure was the wall timer, not the navigation
+
+The finding below ("formation keeping within 30 m needs relative navigation of the dgnss order") does not hold. The
+gnss runs that failed were made while the formation manager acted on a wall-time tick. In repeatable runs (default
+since 0.4.0; [repeatability.md](repeatability.md)) the manager acts at the clock's steps, and the same case keeps
+the formations near the limit. Three formations of ten beside 1,000 satellites, J2 and drag, 25 h, 600x:
+
+| gnss-like navigation | Worst / at the end | Report (checks the end) |
+|---|---|---|
+| main (7154425), wall timer, two runs | 130.0 m / 25.1 m; 130.2 m / 31.9 m | pass; fail |
+| main and this change, repeatable | 29.9 m / 26.1 m | pass |
+| repeatable, five formations (other planes, other draws of the errors) | 32.2 m / 29.3 m | pass |
+| repeatable, eight formations | 33.9 m / 27.5 m | pass |
+| dgnss-like, repeatable (for comparison) | 30.8 m / 27.2 m | pass |
+
+So with gnss-like errors the worst error is at the 30 m limit (once a little above it), as with dgnss-like ones; the
+130 m peaks came from the wall-timer mode. Why that mode hurt gnss so much more than dgnss is not established. (The
+run parameter `seed` does not change the navigation errors, which are drawn per satellite and time; the formation
+count was varied instead.)
+
+**The estimator, after an external review:**
+- **Least squares by QR** (Householder, on the Jacobian itself) in place of the normal equations, which square the
+  condition number (positions in metres and velocities in m/s in one state). The formations' results did not change:
+  identical to the millimetre in the gnss case above. A test recovers a badly scaled problem (a cubic over two orbits,
+  columns from 1 to 10^12) to 10^-14.
+- **A covariance for each estimate** (`swarm_navfilter:fit_physics_cov/5`): the fit's (J'J)^-1 scaled by its residual
+  variance, carried to the present by the fit's own propagation. With independent white noise it is honest: over 30
+  fits the normalised position error squared (NEES) averages 2.67 (3 expected) and the reported along-track sigma is
+  0.376 m against the errors' spread of 0.364 m (a test). With the engine's navigation errors, which are correlated in
+  time, it is somewhat optimistic. The manager now reports `nav_nees_pos_mean`, `nav_nees_pos_out95` and
+  `nav_sigma_pos_m`:
+
+| Repeatable, J2 and drag, 25 h | Reported position sigma | Actual error (RMS) | Mean NEES (3 if honest) | Beyond the 95% bound (5% if honest) |
+|---|---|---|---|---|
+| gnss, three formations | 0.648 m | 0.693 m | 3.96 | 9.6% |
+| gnss, five formations | 0.655 m | 0.716 m | 3.64 | 8.9% |
+| gnss, eight formations | 0.663 m | 0.713 m | 3.67 | 8.5% |
+
+  The covariance is used for nothing yet. Not yet: measurement delays, and the detection of an uncommanded burn
+  (a misfire can be partly absorbed into the fitted orbit).
+
 ## Correction (7 December 2026): measured again with the real J2
 
 The results below were measured with the first J2 model, which an independent check found 820 km off after a day

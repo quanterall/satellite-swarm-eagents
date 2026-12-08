@@ -99,6 +99,8 @@ run_get([<<"conjunctions">>], _, R) ->
                                elements => case swarm_orbit:keplerian(R0, V0) of {ok, K} -> K; _ -> #{} end},
                              now_state(R0, V0, Ep))
                   || #{id := I, epoch_ns := Ep, pos_m := R0, vel_mps := V0, target := T} <- conj(objects, 0)],
+      %% object_layout train: the train's satellites' least distances from one another
+      train => case ctx() of {stored, _} -> null; _ -> swarm_conj:train() end,
       risk_classes => #{high => <<"miss below target_m">>, medium => <<"below 2 x target_m">>, low => <<"otherwise">>}};
 run_get([<<"metrics">>], _, R) -> metrics(cowboy_req:parse_qs(R));
 run_get([<<"formations">>], Run, R) ->
@@ -117,7 +119,8 @@ run_get([<<"formations">>], Run, R) ->
                                  #{stats := #{plan_ms := Pm, plans := Pn, sample_ms := Sm, samples := Sn} = Sx} ->
                                      maps:merge(maps:with([nav_pos_rms_m, nav_vel_rms_mmps, nav_pos_max_m, nav_vel_max_mmps,
                                                            nav_estimates, nav_fit_used, nav_fit_rejected, nav_fit_short,
-                                                           nav_res_max_m], Sx),
+                                                           nav_res_max_m, nav_nees_pos_mean, nav_nees_pos_out95,
+                                                           nav_sigma_pos_m], Sx),
                                                 #{plans => Pn, plan_ms_per_formation => case Pn of 0 -> null; _ -> Pm / Pn end,
                                                   samples => Sn, sample_ms_per_round => case Sn of 0 -> null; _ -> Sm / Sn end});
                                  _ -> null

@@ -16,8 +16,9 @@ counted). Numbers are published only from runs on committed code.
 
 ## The checks and the current results
 
-Run of 7 December 2026 on commit `8dca38d`, PQCF `889c7b7`, no uncommitted code
-([history/pqcf-reference-20261207-213017](history/pqcf-reference-20261207-213017/)). One simulated day unless stated;
+Run of 8 December 2026 on commit `2d7ca29`, PQCF `889c7b7`, no uncommitted code
+([history/pqcf-reference-20261208-114306](history/pqcf-reference-20261208-114306/)); PQCF-001 to 005, 007 and 008 as
+on 7 December (`8dca38d`), to the digit. One simulated day unless stated;
 the engine steps 30 s, as the satellites do.
 
 | Check | What | Worst | Limit | |
@@ -27,6 +28,7 @@ the engine steps 30 s, as the satellites do.
 | PQCF-003 | a formation member's position relative to its reference, 1 km apart, J2 | 0.046 mm | 1 mm | pass |
 | PQCF-004 | convergence, J2, 600 km: steps of 10 / 30 / 60 / 300 s | 0.7 mm / 5.9 cm / 5.9 cm / 5.9 cm | 25 cm | pass |
 | PQCF-005 | J2's energy (kinetic plus the potential with J2) kept by the engine, 12 orbits | relative drift 9e-11 | 1e-9 | pass |
+| PQCF-006 | J2 and drag across the density table's bands: an orbit from 380 to 620 km (crossing the edges at 400, 450, 500 and 600 km twice an orbit); circular orbits on the edges at 450 and 500 km | 11.9 cm (380-620 km); 7.3 cm and 6.3 cm on the edges | 25 cm | pass |
 | PQCF-007 | J2 and drag, 470 km (the density's exponential integrated by the reference too), 30 / 300 s steps | 6.9 cm / 6.9 cm | 25 cm | pass |
 | PQCF-008 | a 600 s burn under J2 (0.05 N, Isp 1,500 s, 800 kg), the reference integrating gravity, J2 and thrust together with the falling mass | 8 µm after the burn, 8 mm after a day | 5 cm | pass |
 
@@ -37,8 +39,14 @@ What they show:
 - **Drag** inside the fourth-order splitting (whose middle step runs backwards in time) converges like J2 alone: the
   same 6.9 cm with 30 s and 300 s steps.
 - **A burn** (thrust by RK4 within the splitting) agrees with the reference that integrates every force together.
-- Not checked: the density table's band edges (the check stays within one band); higher gravity terms than J2, which
-  the engine does not model.
+- **Drag across the density bands** (PQCF-006, added 8 December after an external review): on an orbit crossing four
+  band edges twice an orbit, 11.9 cm a day, where J2 alone on the same orbit is 8.7 cm off. The bands meet continuously
+  (the density on either side of each edge agrees to four digits), and the engine's substeps take the band at their
+  own altitude. For this the reference switches band exactly where the orbit crosses an edge: each 60 s segment that
+  ends in another band is cut at the crossing, found by bisection to a millisecond. (A first reference that took each
+  fixed segment's starting band was itself the error: 36 cm with 60 s segments, and still moving by 5 cm between 20
+  and 10 s. With the exact switch, 60 s and 30 s segments agree to under 10 µm.)
+- Not checked: higher gravity terms than J2, which the engine does not model; a time-varying atmosphere.
 
 ## How it started: the first J2 model was wrong
 

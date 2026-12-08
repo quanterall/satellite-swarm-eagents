@@ -14,7 +14,7 @@
 %% to tell apart.)
 -module(swarm_navfilter).
 
--export([fit/4, fit_physics/5]).
+-export([fit/4, fit_physics/5, fit_physics_cov/5, lsq/1]).
 
 %% Obs: [{T_s, {X, Y, Z}}] (curvilinear, metres), Imp: [{T_s, {Dvx, Dvy, Dvz}}], Now_s
 %% -> {ok, {Pos, Vel}, ResidualRms_m} | insufficient | {inconsistent, ResidualRms_m}
@@ -28,8 +28,8 @@ fit(N, Obs, Imp, Now) when length(Obs) >= 8 ->
                              [{[element(1, C) || C <- Cols], X - Ix}, {[element(2, C) || C <- Cols], Y - Iy},
                               {[element(3, C) || C <- Cols], Z - Iz}]
                          end || {T, {X, Y, Z}} <- Obs]),
-    case solve(normal(Rows)) of
-        {ok, X0} ->
+    case lsq(Rows) of
+        {ok, X0, _} ->
             Res = math:sqrt(lists:sum([sq(dot(A, X0) - B) || {A, B} <- Rows]) / length(Rows)),
             [A1, A2, A3, A4, A5, A6] = X0,
             put(swarm_navfilter_x0, {T0, {{A1, A2, A3}, {A4, A5, A6}}}),
@@ -56,35 +56,62 @@ impulses_state(N, Imp, T0, T) ->
                    (_, Acc) -> Acc
                 end, {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}}, Imp).
 
-%% the normal equations A'A x = A'b, as an augmented 6x7 matrix
-normal([{A0, _} | _] = Rows) ->
-    Idx = lists:seq(1, length(A0)),
-    [[lists:sum([lists:nth(I, A) * lists:nth(J, A) || {A, _} <- Rows]) || J <- Idx]
-     ++ [lists:sum([lists:nth(I, A) * B || {A, B} <- Rows])] || I <- Idx].
-
-%% Gaussian elimination with partial pivoting
-solve(M) -> solve(M, 1, length(M)).
-solve(M, K, Nn) when K > Nn -> {ok, back(M, Nn)};
-solve(M, K, Nn) ->
-    {Below, _} = lists:split(K - 1, M),
-    Rest = lists:nthtail(K - 1, M),
-    Pivot = lists:foldl(fun(R, Best) -> case abs(lists:nth(K, R)) > abs(lists:nth(K, Best)) of true -> R; false -> Best end end,
-                        hd(Rest), Rest),
-    P = lists:nth(K, Pivot),
-    case abs(P) < 1.0e-12 of
+%% Least squares min |A x - b|, Rows [{ARow, B}], by Householder QR of A itself:
+%% {ok, X, R} (R the n x n upper triangle, rows) | singular. (The normal equations A'A x
+%% = A'b, solved before, square A's condition number; with positions in metres and
+%% velocities in m/s in one state the columns differ by some thousand times.)
+lsq([{A0, _} | _] = Rows) ->
+    N = length(A0),
+    %% columns of [A | b]
+    Cols0 = transpose([A ++ [B] || {A, B} <- Rows]),
+    Cols = householder(Cols0, 1, N),
+    R = [[lists:nth(I, C) || C <- lists:sublist(Cols, N)] || I <- lists:seq(1, N)],
+    Qb = lists:sublist(lists:last(Cols), N),
+    %% singular: a diagonal entry negligible against its own column's size (the columns'
+    %% scales differ by orders of magnitude)
+    Sizes = [norm(C) || C <- lists:sublist(Cols0, N)],
+    case lists:any(fun({I, Ri}) -> abs(lists:nth(I, Ri)) =< 1.0e-12 * lists:nth(I, Sizes) end, lists:enumerate(R)) of
         true -> singular;
-        false ->
-            Others = lists:delete(Pivot, Rest),
-            Elim = [[Rv - lists:nth(K, R) / P * Pv || {Rv, Pv} <- lists:zip(R, Pivot)] || R <- Others],
-            solve(Below ++ [Pivot | Elim], K + 1, Nn)
+        false -> {ok, upper_solve(R, Qb), R}
     end.
 
-back(M, Nn) ->
+transpose([[] | _]) -> [];
+transpose(M) -> [[hd(R) || R <- M] | transpose([tl(R) || R <- M])].
+
+%% column K's reflection applied to columns K.. (each a list over all rows)
+householder(Cols, K, N) when K > N -> Cols;
+householder(Cols, K, N) ->
+    {Done, [Ck | Rest]} = lists:split(K - 1, Cols),
+    {Top, X} = lists:split(K - 1, Ck),
+    Alpha = case hd(X) >= 0 of true -> -norm(X); false -> norm(X) end,
+    V = [hd(X) - Alpha | tl(X)],
+    Vv = dot(V, V),
+    Reflect = fun(C) ->
+                  {Ct, Cb} = lists:split(K - 1, C),
+                  S = 2 * dot(V, Cb) / Vv,
+                  Ct ++ [Ci - S * Vi || {Ci, Vi} <- lists:zip(Cb, V)]
+              end,
+    case Vv == 0 of
+        true -> householder(Cols, K + 1, N);
+        false -> householder(Done ++ [Top ++ [Alpha | [0.0 || _ <- tl(X)]] | [Reflect(C) || C <- Rest]], K + 1, N)
+    end.
+
+norm(X) -> math:sqrt(dot(X, X)).
+
+%% R x = B, R upper triangular (rows)
+upper_solve(R, B) ->
+    N = length(R),
     lists:foldl(fun(I, Xs) ->
-                    R = lists:nth(I, M),
-                    S = lists:sum([lists:nth(J, R) * X || {J, X} <- lists:zip(lists:seq(I + 1, Nn), Xs)]),
-                    [(lists:nth(Nn + 1, R) - S) / lists:nth(I, R) | Xs]
-                end, [], lists:seq(Nn, 1, -1)).
+                    Ri = lists:nth(I, R),
+                    S = lists:sum([lists:nth(J, Ri) * X || {J, X} <- lists:zip(lists:seq(I + 1, N), Xs)]),
+                    [(lists:nth(I, B) - S) / lists:nth(I, Ri) | Xs]
+                end, [], lists:seq(N, 1, -1)).
+
+%% (R'R)^-1 = R^-1 R^-T: the inverse's columns by solving R x = e_i
+rtr_inv(R) ->
+    N = length(R),
+    Inv = transpose([upper_solve(R, [case J of I -> 1.0; _ -> 0.0 end || J <- lists:seq(1, N)]) || I <- lists:seq(1, N)]),
+    [[dot(Ri, Rj) || Rj <- Inv] || Ri <- Inv].
 
 dot(A, B) -> lists:sum([X * Y || {X, Y} <- lists:zip(A, B)]).
 sq(X) -> X * X.
@@ -106,6 +133,17 @@ sq(X) -> X * X.
 %% Imp as fit/4, Now_s, N the mean motion (for the CW start)
 %% -> {ok, {Pos, Vel}, ResidualRms_m} | insufficient
 fit_physics(Mode, N, Obs, Imp, Now) ->
+    case fit_physics_cov(Mode, N, Obs, Imp, Now) of
+        {ok, Est, Rms, _} -> {ok, Est, Rms};
+        Other -> Other
+    end.
+
+%% fit_physics/5 with the estimate's covariance: {ok, {Pos, Vel}, ResidualRms_m, Cov}
+%% (Cov 6x6, rows, in the curvilinear frame now: the fit's (J'J)^-1 scaled by its residual
+%% variance, carried from the window's start to now by the fit's own propagation,
+%% linearised numerically). The measurements' errors are taken as independent; they are
+%% not (each satellite's error is correlated in time), so it can understate.
+fit_physics_cov(Mode, N, Obs, Imp, Now) ->
     Obs2 = [{T, P} || {T, P, _} <- Obs],
     case fit(N, Obs2, Imp, Now) of
         {ok, _, _} ->
@@ -127,12 +165,38 @@ fit_physics(Mode, N, Obs, Imp, Now) ->
             R = Resid(X),
             Rms = math:sqrt(lists:sum([E * E || E <- R]) / length(R)),
             [ChNow] = memo({chief_now, Ch0, Now, Mode}, fun() -> chain(Mode, Ch0, T0, [Now], []) end),
-            [DepNow] = member_chain(Mode, swarm_relative:from_curv(Ch0, xpos(X), xvel(X)), T0, [Now], Imp),
-            {ok, swarm_relative:to_curv(ChNow, DepNow), Rms};
+            NowOf = fun(Xa) ->
+                        [DepNow] = member_chain(Mode, swarm_relative:from_curv(Ch0, xpos(Xa), xvel(Xa)), T0, [Now], Imp),
+                        swarm_relative:to_curv(ChNow, DepNow)
+                    end,
+            Est = NowOf(X),
+            {ok, Est, Rms, covariance(Resid, X, R, NowOf, Est)};
         Other -> Other
     end.
 
 vec({A, B, C}, {D, E, F}) -> [A, B, C, D, E, F].
+
+-define(H, [1.0, 1.0, 1.0, 1.0e-3, 1.0e-3, 1.0e-3]).
+
+%% the estimate's covariance now (see fit_physics_cov/5); null when the fit is singular
+covariance(Resid, X, R0, NowOf, Est) ->
+    Cols = [[(A - B) / Hi || {A, B} <- lists:zip(Resid(bump(X, I, Hi)), R0)] || {I, Hi} <- lists:enumerate(?H)],
+    case lsq([{[lists:nth(J, C) || C <- Cols], 0.0} || J <- lists:seq(1, length(R0))]) of
+        {ok, _, Rm} ->
+            Dof = max(1, length(R0) - 6),
+            S2 = lists:sum([E * E || E <- R0]) / Dof,
+            P0 = [[S2 * V || V <- Row] || Row <- rtr_inv(Rm)],
+            %% the transition from the state at the window's start to now
+            E0 = vec(element(1, Est), element(2, Est)),
+            Phi = transpose([[(A - B) / Hi || {A, B} <- lists:zip(vec(element(1, Ei), element(2, Ei)), E0)]
+                             || {I, Hi} <- lists:enumerate(?H), Ei <- [NowOf(bump(X, I, Hi))]]),
+            mat_mul(mat_mul(Phi, P0), transpose(Phi));
+        singular -> null
+    end.
+
+mat_mul(A, B) ->
+    Bt = transpose(B),
+    [[dot(Ra, Cb) || Cb <- Bt] || Ra <- A].
 xpos([A, B, C | _]) -> {A, B, C}.
 xvel([_, _, _, D, E, F]) -> {D, E, F}.
 
@@ -169,11 +233,11 @@ kick({R, V}, {Dr, Dt, Dn}) ->
 gauss_newton(_, X, 0) -> X;
 gauss_newton(F, X, K) ->
     R0 = F(X),
-    H = [1.0, 1.0, 1.0, 1.0e-3, 1.0e-3, 1.0e-3],
+    H = ?H,
     Cols = [[(A - B) / Hi || {A, B} <- lists:zip(F(bump(X, I, Hi)), R0)] || {I, Hi} <- lists:enumerate(H)],
     Rows = [{[lists:nth(J, C) || C <- Cols], -Rj} || {J, Rj} <- lists:enumerate(R0)],
-    case solve(normal(Rows)) of
-        {ok, D} ->
+    case lsq(Rows) of
+        {ok, D, _} ->
             X1 = [Xi + Di || {Xi, Di} <- lists:zip(X, D)],
             %% converged: under a centimetre and 0.01 mm/s (far below the measurements' errors)
             {Dp, Rest} = lists:split(3, D),

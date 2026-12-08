@@ -59,25 +59,30 @@ Spark.
   (failed thruster, low battery, rejected or late approval) end escalated, not hidden
   ([avoidance](docs/results/phase3-collision-avoidance.md), with eagent owners and approvals:
   [collision-eagent](docs/results/phase3-collision-eagent.md)). The escape may not create a new close approach with
-  other satellites: the cheapest that does not is taken, or the satellites in the way join it. With uncertain debris
-  orbits each pass has a **collision probability**, and avoidance can decide by it
-  ([probability](docs/results/phase3-collision-probability.md)).
+  other satellites: the cheapest that does not is taken, or the satellites in the way join it; if their manager
+  refuses, the farthest close approach an escape allows is taken and reported. After the pass the satellites return
+  to where they would have been, within 0.1 m (3 m under J2 and drag). With uncertain debris orbits each pass has a
+  **collision probability**, and avoidance can decide by it
+  ([probability](docs/results/phase3-collision-probability.md)). Not solved: escapes planned at the same time by
+  satellites a few kilometres apart (a train of five, each threatened: two came within 393 m of each other).
 
 - **Formation flying:** a formation independent of the management cluster; members keep relative orbits (helices)
   around a reference satellite, every burn through the Safety Validator. Without perturbations ten satellites stay
   within about 1 m for 24 simulated hours; a thruster misfire on one is detected and corrected. In the engine (scenario
   `formation`) up to 100 formations of 10 at once, the manager's work growing linearly; a formation **relocates** along
   its orbit as one (5 km in 24 orbits) or **changes shape** (line → ring in 36 orbits); the manager holds any burn
-  that would bring two members within 100 m. With eagent owners each member's owner watches its place in the
+  that would bring two members within 100 m; a reference whose propulsion fails is replaced by the member nearest
+  the centre, with no burn. With eagent owners each member's owner watches its place in the
   formation, and a move of the whole formation needs every owner's consent, through eagent's approvals
   ([formation](docs/results/phase4-formation.md)).
 - **Navigation uncertainty:** the managers can plan from measured states with GNSS-like errors; each member's relative
-  orbit is estimated with the simulation's own physics; under J2 and drag formations stay within 30 m with dgnss-like
-  errors, not with gnss-like ones (131 m) ([navigation](docs/results/phase6-navigation.md)).
+  orbit is estimated with the simulation's own physics (least squares by QR, with a covariance); under J2 and drag
+  formations stay near 30 m (worst 30–34 m) with dgnss-like and gnss-like errors in repeatable runs (an earlier
+  130 m with gnss came from the managers' wall-time tick) ([navigation](docs/results/phase6-navigation.md)).
 - **Perturbations:** the Earth's flattening (the full J2 force) and atmospheric drag, a run parameter (default off),
-  checked against an independent arbitrary-precision integration with PQCF, a regression gate of seven checks over
-  12 orbits: two-body within 0.1 mm a day, J2 within 11 cm, a formation's relative motion within 0.05 mm, drag and
-  burns too
+  checked against an independent arbitrary-precision integration with PQCF, a regression gate of eight checks over
+  12 orbits: two-body within 0.1 mm a day, J2 within 11 cm, a formation's relative motion within 0.05 mm, drag (also
+  across the density table's bands, 12 cm) and burns too
   ([verification](docs/results/verification-pqcf.md)). (The first J2 model, in 0.2.0 and 0.3.0, was 820 km off after a
   day; its results were measured again.) Under both, formations stay within 30 m (worst 28 m). Collision screening,
   the avoidance planner and the debris objects move on the same physics as the satellites: six debris objects at once
@@ -88,7 +93,8 @@ Spark.
 
 **Not demonstrated:** one million fully operational satellite agents; more than one node; 100,000 satellites with
 every Phase 2 subsystem (the gate has not run); real eagent owners beyond 20,000; the real model with formation
-owners (a scripted stand-in so far); a covariance that grows with time to the encounter; gravity harmonics beyond
+owners (a scripted stand-in so far); coordinated escapes for satellites threatened at once a few kilometres apart;
+a covariance that grows with time to the encounter; gravity harmonics beyond
 J2, a time-varying atmosphere and more detailed environmental models. [docs/STATUS.md](docs/STATUS.md) lists every requirement as implemented, partial or not yet.
 
 ## Running it

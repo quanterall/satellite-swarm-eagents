@@ -494,7 +494,7 @@ handle_command(#{idempotency_key := Key} = Env, ReplyTo, #sat{recent = Recent} =
                 swarm_events:emit(command_decided, case Status of accepted -> info; _ -> warning end, [S#sat.id],
                                   maps:merge(#{command_id => maps:get(command_id, Env, null), type => Type, status => Status,
                                                reason_codes => maps:get(reason_codes, Outcome, [])},
-                                             maps:with([direction, duration_s], maps:get(payload, Env, #{})))),
+                                             maps:with([direction, duration_s, start_ns], maps:get(payload, Env, #{})))),
             Recent1 = lists:sublist([{Key, Outcome} | Recent], ?MAX_RECENT),
             S2 = S1#sat{recent = Recent1, last_command = {maps:get(command_id, Env), Status}},
             %% the effect and its record are stored together, before the answer

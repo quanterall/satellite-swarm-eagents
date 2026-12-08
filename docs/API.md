@@ -103,6 +103,16 @@ Latency to completion and stale results are not measured and so not served.
   `maneuver` (`kind` `relocation` | `reshape`, `started_ns`, `planned_end_ns`, and `distance_m` or `to_shape`) while
   one is under way, else null; each member's target as it is at that moment.
 
+### A reference lost (`chief_failure_at_s`)
+
+At `chief_failure_at_s` (> 0) the first formation's reference loses its propulsion (event `formation_disturbance`,
+`kind` `propulsion_failure`). The manager is not told: it finds the fault in the satellite's telemetry (a
+`propulsion_fault` alert, or a lifecycle `failed`, `retiring` or `disposed`; any formation, any cause) and makes the
+member nearest the formation's centre the reference. Every target is re-expressed relative to it, with no burn. Event
+`formation_reference_changed` (`new_reference`, `lost`, `reason`). In `/formations` the formation's `reference` is the
+new one and `lost` lists the old; the old reference's `/satellites/{id}` shows `formation.role` `lost`. It is no
+longer controlled, but stays in the separation checks.
+
 ### Formations with eagent owners (`owners: eagent`)
 
 Every formation satellite has an eagent owner, each formation an eagent instance of its own. A member's
@@ -159,6 +169,14 @@ that creates no new conjunction is taken; when every escape would create one, th
 (event `conjunction_coordinated`). The plan in `/conjunctions` has `neighbours_screened`, `rejected`, `joined`,
 `new_conjunctions`. Parameters `neighbours` (`none` | `behind` | `ahead` | `both`) and `neighbour_km` (default 3.5)
 place satellites (shell `N`) on each threatened satellite's own orbit, to test it.
+`object_layout` (`spread` | `train`, default `spread`): `train` puts the threatened satellite and four more on its
+orbit 3.5 and 7 km ahead and behind, each managed alone and threatened by its own object (`objects` of them, passes two
+minutes apart); `/conjunctions` then has `train` (`min_m`, and each pair's least distance so far).
+
+`neighbour_join` (`agree` | `refuse`, default `agree`): what the manager of a satellite in the way answers when asked
+to join. On a refusal the cluster plans again without it and may have to accept a close approach to it, the farthest
+an escape allows: in the plan `refused_by`, `new_conjunctions`, `new_conjunction_min_m`; events
+`conjunction_coordinated` with `refused` or `accepted_new_conjunctions`.
 
 ### Perturbations (`perturbations`, every scenario)
 

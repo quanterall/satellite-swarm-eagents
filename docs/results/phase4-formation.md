@@ -230,11 +230,38 @@ drag. The slot's place now has the same integral action as the members' places (
 same relocation ends 21.7 m off, and after arrival the reference comes back towards its slot (4,912 m, then 4,956 m)
 instead of sliding away. In a faster move (2 km in 6 orbits) it held 1,983-1,997 m, where it had slipped to 1,966 m.
 
+## Leader failure in the engine (8 December 2026)
+
+What the harness did for SFF-005 (above) the engine's manager now does itself, for any formation. When a reference's
+telemetry shows a propulsion fault (or its lifecycle leaves active service), the member nearest the centre becomes the
+reference. The targets are re-expressed relative to it (`swarm_formation:rereference/2`) with no burn, and the members'
+drift offsets are made relative to it too. Its navigation fits start again, the old and new reference's pending burns
+are dropped, and the formation's slot moves to the new reference's centre. The old reference, uncontrolled, stays in
+the separation checks (the history's and the guard's before each burn). Run parameter `chief_failure_at_s` fails the
+first formation's reference's propulsion; the manager is not told and finds it from the telemetry.
+
+Measured: three formations of ten beside 1,000 satellites, 600x, repeatable, the first formation's reference failing at
+6 h, 24 simulated hours. In both runs the manager made `form-001-m09` the reference.
+
+| | No perturbations | J2 and drag |
+|---|---|---|
+| members' largest error after the switch, worst / at the end (24 h) | 7.1 m / 5.4 m | 38.4 m (at 12 h) / 11.7 m |
+| the undisturbed formations, worst | 6.3 m | 30.7 m (at 12 h) |
+| least separation after the switch (the lost reference included) | 249.9 m | 249.95 m |
+
+Under J2 and drag the switched formation's peaks are a few metres above the others' for some 8 hours after the switch
+(the drift offsets relearning the differential drag relative to the new reference), and after 16 h it is no worse than
+they are. The undisturbed formations themselves come to 30.7 m once, at 12 h, above the 30 m the report checks (it
+checks the errors at the end: pass).
+
+Not measured: the switch with eagent owners (consent for a later maneuver would come from the new reference's owner),
+during a relocation or reshape, or with navigation errors.
+
 ## Not yet
 
 - ~~Perturbations~~: done, see [phase5-perturbations.md](phase5-perturbations.md) (J2 and drag; formations within 30 m).
 - **Navigation uncertainty:** the controller reads exact states.
-- **Reconfiguration and leader failure in the engine** (they run in the harness), and formations with eagent owners.
+- ~~Reconfiguration and leader failure in the engine~~: done (reshape, relocation; leader failure above), and formations with eagent owners (above).
 - **Minimum separation** is checked on the plan before a reconfiguration and measured after; it is not a constraint
   of each burn (the Safety Validator does not know the formation).
 - **A faster reconfiguration** needs a controller for long, low-thrust burns (this one assumes short pushes), or
