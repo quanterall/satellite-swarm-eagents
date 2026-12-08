@@ -61,9 +61,15 @@ scenarios() ->
                                             "navigation errors (synthetic; dgnss relative 0.1 m and 0.1 mm/s, gnss "
                                             "relative 1 m and 1 mm/s); the report measures the true states">>},
            perturbations => #{default => <<"none">>, values => [<<"none">>, <<"j2">>, <<"j2_drag">>],
-                              description => <<"beyond two-body motion: the Earth's flattening (J2, secular) and "
+                              description => <<"beyond two-body motion: the Earth's flattening (J2, the full force) and "
                                                "atmospheric drag (exponential atmosphere; each satellite's ballistic "
-                                               "coefficient within +-10%)">>}},
+                                               "coefficient within +-10%)">>},
+           repeatable => #{default => true, values => [true, false],
+                           description => <<"the formation and conjunction managers act after each simulation step, "
+                                            "at its time, while the clock waits: the same parameters give the same "
+                                            "run (with owner agents of the real or stand-in model, only up to them). "
+                                            "Otherwise they act every half second of wall time, at whatever "
+                                            "simulated time it is, and the clock never waits for them">>}},
     [#{scenario_id => <<"constellation">>,
        description => <<"The constellation in its shells, planes and clusters of 10, one owner per satellite, "
                         "the clock at `rate` times wall time: orbits, power, thermal, alerts.">>,
@@ -113,6 +119,7 @@ scenarios() ->
                    alt_jitter_km => #{default => 0.0, min => 0.0, max => 20.0},
                    perturbations => maps:get(perturbations, SK),
                    navigation => maps:get(navigation, SK),
+                   repeatable => maps:get(repeatable, SK),
                    formations => #{default => 1, min => 1, max => 200},
                    members => #{default => 9, min => 2, max => 20},
                    shape => #{default => <<"line">>, values => [<<"line">>, <<"ring">>]},
@@ -156,7 +163,7 @@ handle_call({start, Body}, _From, S) ->
             case params(Body) of
                 {error, Why} -> {reply, {error, 400, Why}, S};
                 {ok, Scenario, P} ->
-                    Id = run_id(),
+                    Id = run_id(S),
                     Run = #{run_id => Id, scenario_id => Scenario, state => created, params => P,
                             created_wall => iso_now(), population_target => maps:get(population, P),
                             config_hash => hash(#{scenario => Scenario, params => P}), seed => maps:get(seed, P, 0),
@@ -279,7 +286,14 @@ provision(Id, Scenario, #{population := N, rate := Rate, planes_per_shell := Pl,
         M0 = erlang:memory(total),
         T0 = erlang:monotonic_time(millisecond),
         {ok, Prov} = swarm_provision:run(#{target => N, planes_per_shell => Pl, alt_jitter_km => J}),
-        {ok, C} = swarm_clock:start_link(#{run_id => Id, step_ns => ?STEP_NS, mode => accelerated, rate => Rate}),
+        Repeatable = maps:get(repeatable, P, true) =:= true,
+        OnStep = case Repeatable of
+            true -> [{swarm_formations, at, []} || Scenario =:= <<"formation">>]
+                    ++ [{swarm_conj, at, []} || Scenario =:= <<"collision">>];
+            false -> []
+        end,
+        {ok, C} = swarm_clock:start_link(#{run_id => Id, step_ns => ?STEP_NS, mode => accelerated, rate => Rate,
+                                           on_step => OnStep}),
         unlink(C),
         {ok, _} = swarm_clock:step(1),
         _ = maps:get(station_keeping, P, false) =:= true andalso station_keeping(),
@@ -295,7 +309,8 @@ provision(Id, Scenario, #{population := N, rate := Rate, planes_per_shell := Pl,
                                                 reshape_to => binary_to_atom(maps:get(reshape_to, P)),
                                                 reshape_orbits => maps:get(reshape_orbits, P),
                                                 owners => maps:get(owners, P, <<"light">>),
-                                                approve_after_s => maps:get(approve_after_s, P, 120)}),
+                                                approve_after_s => maps:get(approve_after_s, P, 120),
+                                                repeatable => Repeatable}),
         _ = Scenario =:= <<"collision">> andalso
             ok =:= swarm_conj:configure(#{run_id => Id, objects => maps:get(objects, P), warning_h => maps:get(warning_h, P),
                                           miss0_m => maps:get(miss0_m, P), target_m => maps:get(target_m, P),
@@ -306,7 +321,8 @@ provision(Id, Scenario, #{population := N, rate := Rate, planes_per_shell := Pl,
                                           object_sigma_m => float(maps:get(object_sigma_m, P, 0.0)),
                                           decision => binary_to_atom(maps:get(decision, P, <<"miss">>)),
                                           pc_threshold => float(maps:get(pc_threshold, P, 1.0e-4)),
-                                          hard_body_m => float(maps:get(hard_body_m, P, 10.0))}),
+                                          hard_body_m => float(maps:get(hard_body_m, P, 10.0)),
+                                          repeatable => Repeatable}),
         ok = swarm_clock:run(),
         {ok, #{population_active => maps:get(satellites, Prov), provision_ms => erlang:monotonic_time(millisecond) - T0,
                memory_before_bytes => M0, acceleration_factor => Rate}}
@@ -510,9 +526,26 @@ last_sim(_) -> null.
 
 control_enabled() -> swarm_api_app:setting(control, "SWARM_API_CONTROL").
 
-run_id() ->
+%% run-YYYYMMDD-HHMMSS, and -2, -3, ... when a run started in the same second already
+%% has it (a short repeatable run ends within a second, and the next one took its id)
+run_id(S) ->
     {{Y, Mo, D}, {H, Mi, Se}} = calendar:universal_time(),
-    iolist_to_binary(io_lib:format("run-~4..0B~2..0B~2..0B-~2..0B~2..0B~2..0B", [Y, Mo, D, H, Mi, Se])).
+    Base = iolist_to_binary(io_lib:format("run-~4..0B~2..0B~2..0B-~2..0B~2..0B~2..0B", [Y, Mo, D, H, Mi, Se])),
+    Taken = [I || #{run_id := I} <- [maps:get(run, S) | maps:get(history, S)]],
+    free(Base, 1, Taken).
+
+free(Base, K, Taken) ->
+    Id = case K of 1 -> Base; _ -> <<Base/binary, "-", (integer_to_binary(K))/binary>> end,
+    case lists:member(Id, Taken) orelse stored(Id) of
+        true -> free(Base, K + 1, Taken);
+        false -> Id
+    end.
+
+stored(Id) ->
+    case swarm_run_store:dir() of
+        undefined -> false;
+        Dir -> filelib:is_dir(filename:join(Dir, binary_to_list(Id)))
+    end.
 
 iso_now() -> list_to_binary(calendar:system_time_to_rfc3339(erlang:system_time(second), [{offset, "Z"}])).
 hash(T) -> binary:encode_hex(crypto:hash(sha256, term_to_binary(T)), lowercase).

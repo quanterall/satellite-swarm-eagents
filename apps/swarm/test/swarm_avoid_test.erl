@@ -111,3 +111,57 @@ alternative_test_() ->
             swarm_avoid:plan(Req#{others => [{<<"n">>, Rn, Vn}]}),
         ?assertNotEqual(Dir1, Dir2)
     end}.
+
+%% -- with the perturbations on ------------------------------------------------------
+
+%% an object passing Miss metres radially above the satellite at Tca, placed with the
+%% perturbed motion (as the scenario places its debris)
+encounter_perturbed({R, V}, Tca, Miss, Angle) ->
+    {Rt, Vt} = swarm_conjunction:advance({R, V}, Tca),
+    U = swarm_orbit:unit(Rt),
+    swarm_conjunction:advance({swarm_orbit:add(Rt, swarm_orbit:scale(Miss, U)), rotate(Vt, U, Angle)}, -Tca).
+
+%% several objects screened at once: each finds the satellite it was placed to pass, at
+%% the planned miss, and no other (under J2, which moves the orbits by kilometres an hour
+%% from the two-body ones)
+screen_many_perturbed_test_() ->
+    {timeout, 120, fun() ->
+        application:set_env(swarm, perturbations, j2),
+        try
+            Sats = [{I, R, V} || {I, Raan} <- [{1, 0.3}, {2, 1.5}, {3, 2.7}],
+                                 {R, V} <- [swarm_orbit:circular(550000.0, 0.9, Raan, 1.0)]],
+            Objs = [encounter_perturbed({R, V}, 7200.0, 300.0, 0.8) || {I, R, V} <- Sats, I =< 2],
+            [{H1, _}, {H2, _}] = swarm_conjunction:screen_many(Sats, Objs, 10800.0, 5000.0, 60.0),
+            ?assertMatch([#{sat := 1}], H1),
+            ?assertMatch([#{sat := 2}], H2),
+            [?assert(abs(M - 300.0) < 5.0) || #{miss_m := M} <- H1 ++ H2],
+            [?assert(abs(T - 7200.0) < 1.0) || #{tca_s := T} <- H1 ++ H2]
+        after application:unset_env(swarm, perturbations) end
+    end}.
+
+%% under J2 and drag at 550 km: the miss the plan predicts is the one the satellite's
+%% own physics flies (the burn, then coasting to the pass), and it clears the target
+plan_under_perturbations_test_() ->
+    {timeout, 300, fun() ->
+        application:set_env(swarm, perturbations, j2_drag),
+        try
+            Tca = 3 * 3600.0, H = Tca + 1800.0,
+            Sat = swarm_orbit:circular(550000.0, 0.9, 0.3, 1.0),
+            Obj = encounter_perturbed(Sat, Tca, 200.0, 0.9),
+            ?assert(abs(maps:get(miss_m, swarm_conjunction:closest(Sat, Obj, 0.0, H, 60.0)) - 200.0) < 5.0),
+            S = sat_state(Sat),
+            {ok, #{direction := Dir, burns := [#{duration_s := Db}], predicted := [#{miss_after_m := A}]}} =
+                swarm_avoid:plan(#{sats => [{<<"s">>, S}], object => Obj, tca_s => Tca, target_m => 2000.0,
+                                   horizon_s => H, step_s => 60.0}),
+            ?assert(A >= 2000.0),
+            %% flown by the physics to two minutes before the pass, then the pass itself
+            T1 = Tca - 120.0,
+            #{state := #{pos_m := R1, vel_mps := V1}} =
+                swarm_physics:advance(#{sat_id => <<"s">>, state_version => 0, from_ns => 0, to_ns => round(T1 * 1.0e9),
+                                        state => maps:with([pos_m, vel_mps, mass_kg, propellant_kg], S),
+                                        burn => #{start_ns => 0, end_ns => round(Db * 1.0e9), thrust_n => 0.05,
+                                                  isp_s => 1500.0, direction => Dir}}),
+            #{miss_m := Flown} = swarm_conjunction:closest({R1, V1}, swarm_conjunction:advance(Obj, T1), 0.0, 240.0, 1.0),
+            ?assert(abs(Flown - A) < 0.02 * A)
+        after application:unset_env(swarm, perturbations) end
+    end}.

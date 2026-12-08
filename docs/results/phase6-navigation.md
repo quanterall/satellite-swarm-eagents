@@ -19,7 +19,20 @@ The estimates are better than with the first model (the filter fits with the sam
 really move by: 0.15 m against 0.8 m for dgnss), but with gnss errors the formations no longer stay within 30 m.
 
 With the manager planning ahead (burns never late; phase4-formation.md): dgnss 26.1 m at the end, worst 29.5 m, pass;
-**gnss 48.4 m at the end: still fail** (navigation error 0.7 m and 0.5 mm/s). Not yet investigated further.
+**gnss 48.4 m at the end: still fail** (navigation error 0.7 m and 0.5 mm/s).
+
+Tried for gnss, none of it reaching 30 m (25 h each, J2 and drag):
+
+| Change | End / worst | Navigation error (velocity) |
+|---|---|---|
+| none (the baseline above) | 48 m / 48 m | 0.5 mm/s |
+| deadbands sized to the navigation uncertainty (drift 1.9 m, ellipse 4.9 m), so the controller would not chase noise | 79 m / 86 m | 0.6 mm/s |
+| a fit window of four orbits instead of two | 41 m / 130 m | 0.65 mm/s |
+
+Wider deadbands let errors grow before they are corrected, and a longer window did not make the estimate better: the
+remaining error is not noise that averaging removes. **The finding:** with this controller and these thrusters,
+formation keeping within 30 m needs relative navigation of the dgnss order (0.1 m, 0.1 mm/s); gnss-like relative
+errors (1 m, 1 mm/s) do not reach it. Both changes were reverted.
 
 ## The measurements (`swarm_nav`)
 

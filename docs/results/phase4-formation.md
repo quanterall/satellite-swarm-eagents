@@ -224,8 +224,11 @@ arrived at 5,027 m in 40 h, but the members were **89 m** from their places at a
 **Found and fixed (the same day):** the manager planned at the whole orbit just past, so burns due before the present
 started late (at 1,800x a tick is a sixth of an orbit). It now plans a quarter orbit before the coming whole orbit,
 from the states extrapolated to it: every burn comes after the present. The same relocation then arrived at 5,004 m
-in 41.9 h with the members within 27 m, 24 m at the end: **pass**. Still visible: after arrival the formation's
-reference slid back some 100 m in 8 h (to 4,895 m): it does not quite hold its new slot against drag.
+in 41.9 h with the members within 27 m, 24 m at the end: **pass**. After arrival the formation's
+reference slid back some 100 m in 8 h (to 4,895 m): proportional control alone left it short of its slot against
+drag. The slot's place now has the same integral action as the members' places (learned within 100 m of it): the
+same relocation ends 21.7 m off, and after arrival the reference comes back towards its slot (4,912 m, then 4,956 m)
+instead of sliding away. In a faster move (2 km in 6 orbits) it held 1,983-1,997 m, where it had slipped to 1,966 m.
 
 ## Not yet
 

@@ -79,8 +79,12 @@ Spark.
   12 orbits: two-body within 0.1 mm a day, J2 within 11 cm, a formation's relative motion within 0.05 mm, drag and
   burns too
   ([verification](docs/results/verification-pqcf.md)). (The first J2 model, in 0.2.0 and 0.3.0, was 820 km off after a
-  day; its results were measured again.) Under both, formations stay within 30 m (worst 28 m) and collision avoidance
-  still passes ([perturbations](docs/results/phase5-perturbations.md)).
+  day; its results were measured again.) Under both, formations stay within 30 m (worst 28 m). Collision screening,
+  the avoidance planner and the debris objects move on the same physics as the satellites: six debris objects at once
+  are resolved at 2.2 km, and the planned miss is within 0.3% of the one flown 3–6 h ahead
+  ([perturbations](docs/results/phase5-perturbations.md)).
+- **Repeatable runs** (default): the formation and conjunction managers act at the clock's steps, so the same
+  parameters give the same run, on an idle or a loaded host ([repeatability](docs/results/repeatability.md)).
 
 **Not demonstrated:** one million fully operational satellite agents; more than one node; 100,000 satellites with
 every Phase 2 subsystem (the gate has not run); real eagent owners beyond 20,000; the real model with formation

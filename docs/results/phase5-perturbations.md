@@ -124,12 +124,64 @@ also passed several other satellites after the planned encounter: six maneuvers,
 The collision scenario (1,000 satellites, 600x) passes under `j2_drag` as under `none`: conjunctions found and
 resolved, misses kept above 2 km. (Under `j2_drag` two passes came below the target instead of one: the debris objects
 are placed by two-body back-propagation from the planned encounter, so with perturbations the encounters are not
-exactly where planned.)
+exactly where planned.) *Superseded by the next section: with more objects this result did not hold.*
+
+## Collision avoidance on the same physics (8 December 2026)
+
+Until now the screening, the avoidance planner and the placement of the debris objects predicted in two-body motion,
+while under `j2` or `j2_drag` the satellites do not move that way. Measured: six objects placed by two-body motion to
+pass six satellites at 3 km six hours later actually passed them at **17 to 361 km** under J2 and drag. With one
+object the scenario still passed (above); with six it did not:
+
+| Collision scenario, 1,000 satellites, six objects at 200 m, 6 h warning, 600x, J2 + drag | Before (main, e70f618) | After |
+|---|---|---|
+| events | 33: passes predicted below 5 km, at the pass mostly tens to hundreds of km apart (a few 4–11 km) | 6, the six planned encounters |
+| maneuvers | 8, against passes that were 33 to 355 km apart at the pass (the objects, placed by two-body motion, came close to nothing) | 6, all resolved: misses 2,200–2,208 m (target 2 km, planned with 10% margin) |
+| report | incomplete | pass |
+
+Without perturbations the same run passes before and after (six resolved, 2,145–2,207 m). The coordination case (one
+object, a neighbour 3.5 km ahead and one behind) makes the same decision under J2 and drag as without: both escapes
+blocked, retrograde taken, the neighbour ahead joins; pass.
+
+**What changed** (`swarm_conjunction:advance/2`: the exact two-body motion, with the run's perturbations if any; the
+objects' drag at the nominal coefficient, as the satellites' differs from it by up to ±10%):
+
+- **Debris placement** with the perturbed motion: the encounters happen where planned (the six above at 3,000 m,
+  predicted and flown alike).
+- **Screening:** perturbed, and each body's trajectory is computed once per pass and compared with every object
+  (`screen_many/5`). Screening each object separately, as before, with the perturbed motion took 3.3 s for six objects
+  and 1,000 satellites, longer than the engine can afford in a pass. Measured offline, 20 cores, six objects, a 7 h
+  horizon:
+
+  | Satellites | Two-body, each object separately (before) | Two-body, shared (after) | J2 + drag, shared (after) |
+  |---|---|---|---|
+  | 1,000 | 0.37 s | 0.15 s | 1.2 s |
+  | 10,000 | 3.0 s | 1.0 s | 11 s |
+
+- **Planner** (`swarm_avoid`): the burn and the coast after it with the satellites' own physics, the object's and the
+  neighbours' trajectories once per plan. A test flies the planned burn with `swarm_physics` and compares the miss:
+  for a pass 3 h ahead planned 2,000.1 m, flown 1,998.9 m; 6 h ahead 2,000.1 / 1,995.4 m; 24 h ahead 2,000.1 /
+  2,074.2 m. The delta-v is searched on the satellite passing closest, then checked for the whole cluster (raised by a
+  quarter while one falls short, at most six times; failing that searched on the whole cluster as before), and the
+  cluster's own minimum distance compares stored samples (it re-propagated every satellite to every sample, minutes a
+  plan with the perturbations on).
+- **Burn timing.** A plan for a cluster of ten takes seconds of wall time with the perturbations on, at 600x up to an
+  hour of simulated time; burns started when commanded, that much later than planned, and fell short (planned
+  2,200 m, flown 1,346 to 1,682 m; the fourth plan of a pass had no time left at all). Burns now start at a time fixed
+  in the plan, after a lead learned from how long the plans take (at least 120 s), and each maneuver plans from the
+  clock at its own start, not the pass's. The price is delta-v: under J2 and drag at 600x 0.047–0.143 m/s against
+  0.037–0.051 m/s without perturbations, a later burn needing more. (With eagent owners the agent sends its burn once
+  approved, up to the lead earlier than planned: an earlier burn only widens the miss. Not measured again.)
+- **The interface** reads the conjunctions from a snapshot the manager writes after each tick: a call waited for a
+  pass in progress, and with the perturbations on the reads and the run's stop timed out (5 s).
+
+**Limits.** At 10,000 satellites under J2 and drag a pass takes ~11 s of wall time, at 600x about 1.8 h of simulated
+time between passes (the screening interval is 10 simulated minutes): with a 6 h warning the passes are still found,
+later; not measured in the engine at that size. The delta-v cost of the lead falls with a slower simulation rate.
 
 ## Not yet
 
 - **Short-period J2 terms, higher harmonics, a varying atmosphere** (solar activity), the atmosphere's rotation.
-- **The avoidance planner predicts in two-body motion** (`swarm_avoid`); the screening that checks its result is
-  perturbed, but the planner's own prediction error is not measured.
+- **Screening at 10,000 satellites with perturbations** in the engine (offline ~11 s a pass, above).
 - **Station keeping against drag** at these altitudes decays the orbit by tens of metres a day; against the 0.5 km
   tolerance it acts only after weeks of simulated time, not measured yet.

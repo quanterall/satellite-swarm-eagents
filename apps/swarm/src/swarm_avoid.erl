@@ -46,9 +46,28 @@ plan(#{sats := Sats, object := Obj, tca_s := Tca, target_m := Target, horizon_s 
     Delay = float(maps:get(delay_s, Req, 0.0)),
     Latest = Tca - 2 * Step - Delay,
     MaxDv = lists:min([min(MaxBurn, Latest) * T / M || {_, #{mass_kg := M, thrust_n := T}} <- Sats]),
-    Before = [{Id, maps:get(miss_m, swarm_conjunction:closest(rv(S), Obj, 0.0, H, Step))} || {Id, S} <- Sats],
-    MissAfter = fun(Dir, Dv) -> lists:min([miss_after(S, Obj, Dir, Dv, H, Step, Delay) || {_, S} <- Sats]) end,
-    Tries = [{Dir, search(fun(Dv) -> MissAfter(Dir, Dv) end, Target, MaxDv)} || Dir <- [prograde, retrograde]],
+    %% the object's trajectory once, on a grid of Step (each try compares with it: with the
+    %% perturbations on, predicting it again for every try and satellite made a plan take
+    %% tens of seconds)
+    Grid = max(1, ceil(H / Step)),
+    ObjTraj = swarm_conjunction:trajectory(Obj, 0.0, Grid * Step, Step),
+    Before = [{Id, maps:get(miss_m, swarm_conjunction:closest_traj(swarm_conjunction:trajectory(rv(S), 0.0, Grid * Step, Step), ObjTraj))}
+              || {Id, S} <- Sats],
+    MissOf = fun(S, Dir, Dv) -> miss_after(S, ObjTraj, Dir, Dv, Step, Delay) end,
+    MissAfter = fun(Dir, Dv) -> lists:min([MissOf(S, Dir, Dv) || {_, S} <- Sats]) end,
+    %% the delta-v searched on the satellite passing closest (one satellite per try, not
+    %% the cluster), then checked for the whole cluster and raised by a quarter while one
+    %% falls short (at most six times); failing that, searched on the whole cluster
+    {Closest, _} = hd(lists:keysort(2, Before)),
+    First = proplists:get_value(Closest, Sats),
+    Tries = [{Dir, case search(fun(Dv) -> MissOf(First, Dir, Dv) end, Target, MaxDv) of
+                       {ok, Dv0} ->
+                           case whole(MissAfter, Dir, Dv0, Target, MaxDv, 6) of
+                               {ok, _} = Ok -> Ok;
+                               error -> search(fun(Dv) -> MissAfter(Dir, Dv) end, Target, MaxDv)
+                           end;
+                       error -> error
+                   end} || Dir <- [prograde, retrograde]],
     case lists:sort([{Dv, Dir} || {Dir, {ok, Dv}} <- Tries, MaxDv > 0]) of
         [] when MaxDv =< 0 ->
             {error, {no_safe_maneuver, #{best_miss_m => lists:min([B || {_, B} <- Before]), direction => none,
@@ -60,10 +79,13 @@ plan(#{sats := Sats, object := Obj, tca_s := Tca, target_m := Target, horizon_s 
         Cands ->
             Moved0 = fun(Dir0, Dv0) -> [{Id, predict(S, Dir0, Dv0, Step, Delay)} || {Id, S} <- Sats] end,
             OthersRV = [other_rv(O) || O <- Others],
+            %% every neighbour's trajectory once (compared with each candidate's)
+            Traj = fun(RV) -> swarm_conjunction:trajectory(RV, 0.0, Grid * Step, Step) end,
+            OthersTraj = [{O, Traj({Ro, Vo})} || {O, Ro, Vo} <- OthersRV],
             %% passes already below the target without any maneuver are not the
             %% maneuver's doing (the screening's business): only those it creates count
-            Already = already_close(Sats, OthersRV, H, Target, Step),
-            Checked = [{Dv0, Dir0, new_conjunctions(Moved0(Dir0, Dv0), OthersRV, H, Target, Step, Already)}
+            Already = already_close([{Id, Traj(rv(S))} || {Id, S} <- Sats], OthersTraj, Target),
+            Checked = [{Dv0, Dir0, new_conjunctions(Moved0(Dir0, Dv0), OthersTraj, Target, Already)}
                        || {Dv0, Dir0} <- Cands],
             {Dv, Dir, Yield, Rejected} =
                 case [C || {_, _, []} = C <- Checked] of
@@ -78,18 +100,17 @@ plan(#{sats := Sats, object := Obj, tca_s := Tca, target_m := Target, horizon_s 
             Moved = Moved0(Dir, Dv),
             %% the neighbours that join, moved the same way: are they clear of the cluster now?
             YieldStates = [{Id, St} || {Id, St} <- Others, is_map(St), lists:member(Id, Yield)],
-            MovedOthers = [{Id, R1, V1} || {Id, St} <- YieldStates,
-                                           {D, {R0, V0}} <- [predict(St, Dir, Dv, Step, Delay)],
-                                           {ok, R1, V1, _} <- [swarm_orbit:propagate(R0, V0, -D)]]
-                          ++ [O || {Id, _, _} = O <- OthersRV, not lists:member(Id, Yield)],
+            MovedOthers = [{Id, Traj(swarm_conjunction:advance({R0, V0}, -D))}
+                           || {Id, St} <- YieldStates, {D, {R0, V0}} <- [predict(St, Dir, Dv, Step, Delay)]]
+                          ++ [O || {Id, _} = O <- OthersTraj, not lists:member(Id, Yield)],
             {ok, #{direction => Dir, dv_mps => Dv, tca_s => Tca, target_m => Target, delay_s => Delay,
                    burns => [#{sat => Id, duration_s => burn_s(S, Dv)} || {Id, S} <- Sats],
                    propellant_kg => [#{sat => Id, kg => propellant(S, Dv)} || {Id, S} <- Sats],
-                   predicted => [#{sat => Id, miss_before_m => B, miss_after_m => miss_after(S, Obj, Dir, Dv, H, Step, Delay)}
+                   predicted => [#{sat => Id, miss_before_m => B, miss_after_m => MissOf(S, Dir, Dv)}
                                  || {{Id, S}, {Id, B}} <- lists:zip(Sats, Before)],
                    cluster_min_distance_before_m => cluster_min([{Id, 0.0, rv(S)} || {Id, S} <- Sats], H, Step),
                    cluster_min_distance_after_m => cluster_min(Moved, H, Step),
-                   new_conjunctions => new_conjunctions(Moved, MovedOthers, H, Target, Step, Already),
+                   new_conjunctions => new_conjunctions(Moved, MovedOthers, Target, Already),
                    yield => [#{sat => Id, duration_s => burn_s(St, Dv)} || {Id, St} <- YieldStates],
                    rejected => Rejected}}
     end.
@@ -123,7 +144,7 @@ predict(S, Dir, Dv, Step) -> predict(S, Dir, Dv, Step, 0.0).
 
 predict(#{mass_kg := M, propellant_kg := P, thrust_n := T, isp_s := Isp} = S, Dir, Dv, _Step, Delay) ->
     D0 = burn_s(S, Dv),
-    {ok, R0, V0, _} = swarm_orbit:propagate(maps:get(pos_m, S), maps:get(vel_mps, S), Delay),
+    {R0, V0} = swarm_conjunction:advance({maps:get(pos_m, S), maps:get(vel_mps, S)}, Delay),
     Res = swarm_physics:advance(#{sat_id => <<"plan">>, state_version => 0, from_ns => 0, to_ns => max(1, round(D0 * 1.0e9)),
                                   state => #{pos_m => R0, vel_mps => V0,
                                              mass_kg => M, propellant_kg => P},
@@ -132,10 +153,31 @@ predict(#{mass_kg := M, propellant_kg := P, thrust_n := T, isp_s := Isp} = S, Di
     #{state := #{pos_m := R1, vel_mps := V1}} = Res,
     {Delay + D0, {R1, V1}}.
 
-miss_after(S, {Ro, Vo}, Dir, Dv, H, Step, Delay) ->
-    {D, RV} = predict(S, Dir, Dv, Step, Delay),
-    {ok, Ro1, Vo1, _} = swarm_orbit:propagate(Ro, Vo, D),
-    maps:get(miss_m, swarm_conjunction:closest(RV, {Ro1, Vo1}, 0.0, max(Step, H - D), Step)).
+%% the satellite's least distance from the object after its burn
+miss_after(S, ObjTraj, Dir, Dv, Step, Delay) ->
+    maps:get(miss_m, against(predict(S, Dir, Dv, Step, Delay), ObjTraj)).
+
+%% the closest approach of a body at state RV, D seconds from now, to another body's
+%% trajectory (swarm_conjunction:trajectory/4 from now): the body carried (coasting) to
+%% the trajectory's sample at or before D and compared with it from there, sample by
+%% sample. Back, not forward: carried to the next sample, a closest approach between D
+%% and it was missed. (A burn ends two steps before the closest approach, so none falls
+%% in the stretch carried back over.)
+against({D, RV}, {From, Hs, States}) ->
+    K = min(length(States) - 2, max(0, floor((D - From) / Hs + 1.0e-9))),
+    Tk = From + K * Hs,
+    Rest = lists:nthtail(K, States),
+    %% (trajectory/4 takes its state as at time 0: the body is at Tk already)
+    {_, _, Own} = swarm_conjunction:trajectory(swarm_conjunction:advance(RV, Tk - D), 0.0, (length(Rest) - 1) * Hs, Hs),
+    swarm_conjunction:closest_traj({Tk, Hs, Own}, {Tk, Hs, Rest}).
+
+whole(_, _, _, _, _, 0) -> error;
+whole(MissAfter, Dir, Dv, Target, MaxDv, K) ->
+    case MissAfter(Dir, Dv) >= Target of
+        true -> {ok, Dv};
+        false when Dv >= MaxDv -> error;
+        false -> whole(MissAfter, Dir, min(MaxDv, Dv * 1.25), Target, MaxDv, K - 1)
+    end.
 
 burn_s(#{mass_kg := M, thrust_n := T}, Dv) -> M * Dv / T.
 
@@ -146,31 +188,31 @@ rv(#{pos_m := R, vel_mps := V}) -> {R, V}.
 
 %% The least distance between any two satellites of the cluster over the
 %% horizon, sampled every Step from the latest burn end ({Delay, {R, V}} each).
+%% each satellite's trajectory once, from the last burn's end on, the pairs compared
+%% sample by sample (advanced from its start to every sample, as at first, a plan took
+%% minutes with the perturbations on)
 cluster_min(Moved, H, Step) ->
     T0 = lists:max([D || {_, {D, _}} <- Moved] ++ [D || {_, D, _} <- Moved]),
     States = [case X of {Id, {D, RV}} -> {Id, D, RV}; {Id, D, RV} -> {Id, D, RV} end || X <- Moved],
-    Ts = [T0 + I * Step || I <- lists:seq(0, max(1, floor((H - T0) / Step)))],
-    Pairs = [{A, B} || {IA, _, _} = A <- States, {IB, _, _} = B <- States, IA < IB],
-    lists:min([infinity | [dist(A, B, T) || {A, B} <- Pairs, T <- Ts]]).
-
-dist({_, Da, {Ra, Va}}, {_, Db, {Rb, Vb}}, T) ->
-    {ok, A, _, _} = swarm_orbit:propagate(Ra, Va, T - Da),
-    {ok, B, _, _} = swarm_orbit:propagate(Rb, Vb, T - Db),
-    swarm_orbit:norm(swarm_orbit:sub(A, B)).
+    N = max(1, floor((H - T0) / Step)),
+    Trajs = [{Id, [R || {R, _} <- element(3, swarm_conjunction:trajectory(swarm_conjunction:advance(RV, T0 - D),
+                                                                            0.0, N * Step, Step))]}
+             || {Id, D, RV} <- States],
+    lists:min([infinity | [swarm_orbit:norm(swarm_orbit:sub(A, B))
+                           || {IA, Ta} <- Trajs, {IB, Tb} <- Trajs, IA < IB, {A, B} <- lists:zip(Ta, Tb)]]).
 
 other_rv({Id, R, V}) -> {Id, R, V};
 other_rv({Id, #{pos_m := R, vel_mps := V}}) -> {Id, R, V}.
 
 %% the pairs {Sat, Other} already passing within Target with no maneuver
-already_close(Sats, Others, H, Target, Step) ->
-    [{Id, O} || {Id, S} <- Sats, {O, Ro, Vo} <- Others,
-                maps:get(miss_m, swarm_conjunction:closest(rv(S), {Ro, Vo}, 0.0, H, Step)) < Target].
+already_close(SatsTraj, OthersTraj, Target) ->
+    [{Id, O} || {Id, St} <- SatsTraj, {O, Ot} <- OthersTraj,
+                maps:get(miss_m, swarm_conjunction:closest_traj(St, Ot)) < Target].
 
 %% Satellites near the cluster that the moved cluster would pass within Target of,
 %% where it would not have without the maneuver.
-new_conjunctions(Moved, Others, H, Target, Step, Already) ->
-    [#{sat => Id, other => O, miss_m => M, tca_s => D + Tc}
-     || {Id, {D, RV}} <- Moved, {O, Ro, Vo} <- Others, not lists:member({Id, O}, Already),
-        {ok, Ro1, Vo1, _} <- [swarm_orbit:propagate(Ro, Vo, D)],
-        #{miss_m := M, tca_s := Tc} <- [swarm_conjunction:closest(RV, {Ro1, Vo1}, 0.0, max(Step, H - D), Step)],
+new_conjunctions(Moved, OthersTraj, Target, Already) ->
+    [#{sat => Id, other => O, miss_m => M, tca_s => Tc}
+     || {Id, {D, RV}} <- Moved, {O, Ot} <- OthersTraj, not lists:member({Id, O}, Already),
+        #{miss_m := M, tca_s := Tc} <- [against({D, RV}, Ot)],
         M < Target].

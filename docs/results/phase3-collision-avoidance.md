@@ -6,6 +6,9 @@
 `collision-avoidance-20261206-070614` (10,000, 72 planes per shell). The light owners are used, no eagent
 and no model.
 
+(These runs are two-body. Since 8 December the screening, the planner and the objects move with the run's
+perturbations when they are on: [phase5-perturbations](phase5-perturbations.md#collision-avoidance-on-the-same-physics-8-december-2026).)
+
 ## What a run does
 
 1. **A debris object** (no thrust, two-body) is placed so that it passes **200 m** from one satellite of a

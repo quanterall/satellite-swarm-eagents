@@ -31,18 +31,31 @@
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
 -define(NAME, ?MODULE).
+-define(NOW, swarm_clock_now).
 
 %% Opts: run_id (binary), mode (event_driven | accelerated | realtime),
 %% step_ns (integer, default 30 s), rate (accelerated: sim s per wall s),
 %% reference_epoch_utc (binary), checkpoint (file name | undefined),
-%% start_ns (default 0; a checkpoint's wins).
+%% start_ns (default 0; a checkpoint's wins), on_step ([{M, F, A}], default []).
+%%
+%% The committed time is also published in an ETS table (now/0 reads it without a call,
+%% so code the clock runs, an event or a hook, may ask for the time). After each step's
+%% events the on_step hooks run, in the clock's process, as apply(M, F, [SimNs | A]):
+%% the managers of a repeatable run do their work there, at the step's time, while time
+%% waits (with a wall-time tick they acted at whatever simulated time it was, and runs
+%% with the same settings differed: a misfire's peak 353 m on one run, 654 m on another).
 start_link(Opts) -> gen_server:start_link({local, ?NAME}, ?MODULE, Opts, []).
 
 run() -> gen_server:call(?NAME, run).
 pause() -> gen_server:call(?NAME, pause).
 %% Run N steps and return when they are complete.
 step(N) -> gen_server:call(?NAME, {step, N}, infinity).
-now() -> gen_server:call(?NAME, now).
+now() ->
+    try ets:lookup(?NOW, now) of
+        [{now, T, E}] -> #{sim_ns => T, clock_epoch => E};
+        [] -> gen_server:call(?NAME, now)
+    catch error:badarg -> gen_server:call(?NAME, now)
+    end.
 info() -> gen_server:call(?NAME, info).
 stop() -> gen_server:stop(?NAME).
 
@@ -81,9 +94,20 @@ init_from(Found, RunId, Cp, Opts) ->
                   checkpoint => Cp, clock_epoch => Epoch, sim_ns => Start,
                   running => false, steps_left => 0, waiters => [],
                   step => undefined, step_id => StepId, events => Events,
-                  pace => undefined, stats => #{steps => 0, step_us_total => 0, step_us_max => 0, quarantined => 0}},
+                  pace => undefined, stats => #{steps => 0, step_us_total => 0, step_us_max => 0, quarantined => 0},
+                  on_step => maps:get(on_step, Opts, [])},
             ok = write_checkpoint(S),
-            {ok, S}.
+            ?NOW = ets:new(?NOW, [named_table, protected, {read_concurrency, true}]),
+            {ok, publish(S)}.
+
+publish(#{sim_ns := T, clock_epoch := E} = S) -> ets:insert(?NOW, {now, T, E}), S.
+
+%% the hooks of a step, in order; one that fails is logged and the others still run
+hooks(#{on_step := Hs, sim_ns := Now} = S) ->
+    [try apply(M, F, [Now | A])
+     catch C:E -> logger:warning("[swarm_clock] on_step ~0p failed: ~0p:~0p", [{M, F}, C, E])
+     end || {M, F, A} <- Hs],
+    S.
 
 handle_call(run, _From, S) -> {reply, ok, kick(S#{running := true, pace := pace_now(S)})};
 handle_call(pause, _From, S) -> {reply, ok, S#{running := false, steps_left := 0}};
@@ -173,14 +197,14 @@ complete(#{step := #{to := To, reports := Reports}} = S) ->
 commit_step(#{step := #{to := To, reports := Reports, t0 := T0}, stats := St} = S) ->
     Us = erlang:monotonic_time(microsecond) - T0,
     Quarantined = lists:append([maps:get(quarantined, R) || R <- Reports]),
-    S1 = deliver(S#{sim_ns := To, step := undefined,
+    S1 = hooks(deliver(publish(S#{sim_ns := To, step := undefined,
                     stats := St#{steps := maps:get(steps, St) + 1,
                                  step_us_total := maps:get(step_us_total, St) + Us,
                                  step_us_max := max(maps:get(step_us_max, St), Us),
                                  quarantined := maps:get(quarantined, St) + length(Quarantined),
                                  last_step => #{to => To, us => Us, quarantined => Quarantined,
                                                 owners => lists:sum([maps:get(owners, R) || R <- Reports]),
-                                                advanced => lists:sum([maps:get(advanced, R) || R <- Reports])}}}),
+                                                advanced => lists:sum([maps:get(advanced, R) || R <- Reports])}}}))),
     ok = write_checkpoint(S1),
     %% the Safety Validator's shards end deferrals that waited too long (SAFE-008)
     [gen_server:cast(swarm_safety_shard:name(N), {tick, To}) || N <- lists:seq(0, swarm:partitions() - 1)],

@@ -162,10 +162,19 @@ place satellites (shell `N`) on each threatened satellite's own orbit, to test i
 
 ### Perturbations (`perturbations`, every scenario)
 
-`none` (default: two-body motion, as before), `j2` (the Earth's flattening, secular) or `j2_drag` (and atmospheric
-drag; each satellite's ballistic coefficient within ±10%). The run's `versions.physics_model` names the model and
-`perturbations`; with perturbations its `model_version` is 3. Details and measurements:
+`none` (default: two-body motion, as before), `j2` (the Earth's flattening, the full force) or `j2_drag` (and
+atmospheric drag; each satellite's ballistic coefficient within ±10%). The run's `versions.physics_model` names the
+model and `perturbations`; with perturbations its `model_version` is 4. Details and measurements:
 [results/phase5-perturbations.md](results/phase5-perturbations.md).
+
+### Repeatable runs (`repeatable`, every scenario)
+
+`true` (default since 8 December 2026): the formation and conjunction managers act after each simulation step, at its
+time, while the clock waits, and the same parameters give the same run (with owner agents, only as far as the agents
+repeat). While a collision maneuver is planned under perturbations the run slows (about 280x instead of 600x over
+the six-object case); `sim_rate` in `/status` shows it. `false`: the managers act every half second of wall time and
+the clock never waits for them, as before; runs then differ with the host's load. Details:
+[results/repeatability.md](results/repeatability.md).
 
 ## Owner agents (`owners`)
 

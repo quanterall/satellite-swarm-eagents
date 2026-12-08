@@ -1,12 +1,19 @@
 -module(swarm_clock_test).
 -include_lib("eunit/include/eunit.hrl").
 
--export([seen/1]).
+-export([seen/1, hook/2]).
 
 -define(S, 1_000_000_000).
 
 %% an event's effect: when it ran
 seen(Tag) -> ets:insert(order, {seen, erlang:unique_integer([monotonic]), Tag}).
+
+%% an on_step hook: the step's time it was given, and what now/0 says inside it (the
+%% clock is busy running the hook: a call to it would wait for ever)
+hook(SimNs, Tab) ->
+    #{sim_ns := Now} = swarm_clock:now(),
+    #{sim_ns := Sat} = sat_owner:physics_state(swarm:whereis(id(1))),
+    ets:insert(Tab, {SimNs, Now, Sat}).
 
 %% A small swarm on its own clock; each test starts the application again.
 setup(Opts) ->
@@ -37,7 +44,17 @@ clock_test_() ->
       fun second_clock_refused_and_epoch_fences/0,
       fun accelerated_paces_to_wall_time/0,
       fun corrupt_or_foreign_checkpoint_refuses/0,
-      fun supervised_clock_restarts_with_its_events/0]}.
+      fun supervised_clock_restarts_with_its_events/0,
+      fun on_step_hooks_at_each_step/0]}.
+
+%% the hooks run after every step, with its time, every satellite already there, and
+%% may read the clock
+on_step_hooks_at_each_step() ->
+    Tab = ets:new(hooks, [public, ordered_set]),
+    setup(#{on_step => [{?MODULE, hook, [Tab]}]}),
+    {ok, _} = swarm_clock:step(3),
+    ?assertEqual([{T, T, T} || T <- [30 * ?S, 60 * ?S, 90 * ?S]], ets:tab2list(Tab)),
+    ?assertMatch(#{sim_ns := 90_000_000_000}, swarm_clock:now()).
 
 steps_move_everyone() ->
     setup(#{}),

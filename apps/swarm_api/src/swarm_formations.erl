@@ -35,12 +35,15 @@
 -module(swarm_formations).
 -behaviour(gen_server).
 
--export([start_link/0, configure/1, reset/0, freeze/0, list/0, of_sat/1, summary/0, consent/3]).
+-export([start_link/0, configure/1, reset/0, freeze/0, list/0, of_sat/1, summary/0, consent/3, at/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
 
 -define(S, 1_000_000_000).
 -define(CONSENT, swarm_formations_consent).
 -define(TICK_MS, 500).
+%% a repeatable run's tick, every this many simulated seconds (at/1): the wall-time
+%% tick's at 600x. Every step (30 s) held 100 formations of ten to ~130x, not 600x.
+-define(AT_S, 300).
 -define(SAMPLE_S, 600).
 -define(OFF_M, 30.0).
 -define(KEEP, 500).                      %% samples kept per formation
@@ -54,6 +57,9 @@ start_link() -> gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
 %% #{run_id, formations, members, shape, disturbance}; after provisioning
 configure(Cfg) -> gen_server:call(?MODULE, {configure, Cfg}, 120_000).
 reset() -> gen_server:call(?MODULE, reset).
+%% a repeatable run's tick, at SimNs: run by the clock after each step (swarm_clock
+%% on_step), time waiting until it is done; the wall-time tick then does nothing
+at(SimNs) -> gen_server:call(?MODULE, {at, SimNs}, infinity).
 freeze() -> gen_server:call(?MODULE, freeze).
 list() -> gen_server:call(?MODULE, list, 30_000).
 of_sat(Sat) -> gen_server:call(?MODULE, {of_sat, Sat}).
@@ -83,6 +89,14 @@ init([]) ->
 empty() -> #{on => false, formations => #{}, pending => [], t0 => 0, last_sample => undefined, cfg => #{},
              stats => #{plan_ms => 0, sample_ms => 0, plans => 0, samples => 0}}.
 
+handle_call({at, Now}, _From, #{on := true, cfg := #{repeatable := true}} = S) ->
+    case Now >= maps:get(next_at, S, 0) of
+        true ->
+            S1 = S#{next_at => Now + ?AT_S * ?S},
+            {reply, ok, try tick_at(Now, S1) catch C:E:St -> logger:warning("[swarm_formations] ~p:~p ~p", [C, E, St]), S1 end};
+        false -> {reply, ok, S}
+    end;
+handle_call({at, _}, _From, S) -> {reply, ok, S};
 handle_call({configure, Cfg}, _From, _S) ->
     #{sim_ns := T0} = swarm_clock:now(),
     Fs = [place(K, Cfg, T0) || K <- lists:seq(1, maps:get(formations, Cfg))],
@@ -129,6 +143,9 @@ handle_call(summary, _From, #{formations := Fs, stats := St0} = S) ->
 
 handle_cast(_, S) -> {noreply, S}.
 
+handle_info(tick, #{cfg := #{repeatable := true}} = S) ->
+    erlang:send_after(?TICK_MS, self(), tick),
+    {noreply, S};
 handle_info(tick, S) ->
     erlang:send_after(?TICK_MS, self(), tick),
     {noreply, try tick(S) catch C:E:St -> logger:warning("[swarm_formations] ~p:~p ~p", [C, E, St]), S end};
@@ -218,9 +235,12 @@ targets(ring, M) ->
 tick(#{on := false} = S) -> S;
 tick(S0) ->
     case catch swarm_clock:now() of
-        #{sim_ns := Now} -> sample(Now, plan(Now, maneuvers(Now, observe(Now, burns(Now, disturb(Now, operator(Now, S0)))))));
+        #{sim_ns := Now} -> tick_at(Now, S0);
         _ -> S0
     end.
+
+tick_at(Now, S0) ->
+    sample(Now, plan(Now, maneuvers(Now, observe(Now, burns(Now, disturb(Now, operator(Now, S0))))))).
 
 disturb(Now, #{cfg := #{disturbance := true}, t0 := T0, formations := Fs} = S) ->
     {_, F} = hd(lists:sort(maps:to_list(Fs))),
@@ -317,7 +337,8 @@ plan(Now, #{formations := Fs, pending := P, t0 := T0, stats := St} = S) ->
                 %% the formation's own separation check before the burns are commanded
                 Scheduled = [B || {_, Sat, _, _, Fx} = B <- P, Fx =:= Fid, lists:member(Sat, [I || #{sat := I} <- Ms])],
                 Burns = separation_guard(Now0, Nm, Per, Fid, maps:to_list(Rels), Scheduled, Burns0),
-                {FAcc#{Fid := F#{last_plan := Tp, members := Ms1}}, NAcc ++ Burns ++ slot_burns(Now0, F, ChS, BusySlot), C + 1}
+                {SlotBurns, SlotBias} = slot_burns(Now0, F, ChS, BusySlot),
+                {FAcc#{Fid := F#{last_plan := Tp, members := Ms1, slot_bias => SlotBias}}, NAcc ++ Burns ++ SlotBurns, C + 1}
         end end, {Fs, [], 0}, Fs),
     Ms = (erlang:monotonic_time(microsecond) - W0) / 1000,
     S#{formations := Fs1, pending := P ++ New,
@@ -343,7 +364,7 @@ sample(Now, #{formations := Fs, t0 := T0, stats := St} = S) ->
                               || {#{sat := Sat} = M, {_, St0}} <- lists:zip(Ms, States)]),
         %% the least separation since the last sample, not only now: each pair's closest
         %% approach over the interval, from their states now (coasting back)
-        All = [ChS | [X || {_, X} <- States]],
+        All = [trajectory(X) || X <- [ChS | [X || {_, X} <- States]]],
         Sep = lists:min([interval_min(A, B) || {I, A} <- lists:enumerate(All), {J, B} <- lists:enumerate(All), I < J]),
         Off = maps:fold(fun(Sat, E, O) ->
                             case {E > ?OFF_M, maps:is_key(Sat, O)} of
@@ -372,11 +393,18 @@ sample(Now, #{formations := Fs, t0 := T0, stats := St} = S) ->
 %% states now (coasting back): every 60 s, and refined exactly only when it comes
 %% within 300 m (the rest cannot matter for a 100 m limit)
 interval_min(A, B) ->
-    Ds = [swarm_conjunction:distance_at(A, B, -float(K * 60)) || K <- lists:seq(0, ?SAMPLE_S div 60)],
-    case lists:min(Ds) of
-        D when D < 300.0 -> min(D, maps:get(miss_m, swarm_conjunction:closest(A, B, -float(?SAMPLE_S), 0.0, 60.0)));
+    {_, _, Sa} = A, {_, _, Sb} = B,
+    case lists:min([swarm_orbit:norm(swarm_orbit:sub(Ra, Rb)) || {{Ra, _}, {Rb, _}} <- lists:zip(Sa, Sb)]) of
+        D when D < 300.0 -> min(D, maps:get(miss_m, swarm_conjunction:closest_traj(A, B)));
         D -> D
     end.
+
+%% a satellite's states every 60 s over the last ?SAMPLE_S seconds, from its state now
+%% (each computed once per sample and shared by its pairs: with the perturbations on,
+%% propagated afresh for every pair and minute, a sample of 100 formations took 4 s)
+trajectory(X) ->
+    {_, H, L} = swarm_conjunction:trajectory(swarm_conjunction:advance(X, -float(?SAMPLE_S)), 0.0, float(?SAMPLE_S), 60.0),
+    {-float(?SAMPLE_S), H, L}.
 
 %% A formation's own separation check before its members' burns are commanded (the
 %% satellites' Safety Validator does not know the formation). From the members'
@@ -697,20 +725,32 @@ slot_offset(Now, #{n := Nm} = F, ChS) ->
 %% same moment, so the formation moves as one
 slot_burns(Now, #{relocation := #{start_ns := St, end_ns := E, distance_m := D}, chief := Ch, members := Ms,
                   n := Nm, id := Fid, t0 := T0} = F, ChS, Busy) ->
+    Bias0 = maps:get(slot_bias, F, 0.0),
     case lists:member(Ch, Busy) of
-        true -> [];
+        true -> {[], Bias0};
         false ->
             Sx = max(0.0, min(1.0, (Now - St) / (E - St))),
             Tr = (E - St) / ?S,
             Y = D * (3 * Sx * Sx - 2 * Sx * Sx * Sx),
             Ydot = case Sx < 1.0 of true -> D * 6 * Sx * (1 - Sx) / Tr; false -> 0.0 end,
-            Target = #{yc => Y, rho => 0.0, alpha => 0.0, beta => 0.0, rho_z => 0.0, xc_bias_m => -Ydot / (1.5 * Nm)},
             Rel = swarm_relative:to_curv(slot(Now, F), ChS),
+            %% integral action on the slot's place, as for the members' places: drag pulls the
+            %% reference back steadily, and proportional control alone left it some 20-35 m
+            %% short, slipping further; learned only within 100 m of the place (an overshoot of
+            %% a fast move would wind it up), within +-20 m of offset
+            {_, Yc} = swarm_relative:centres(Nm, Rel),
+            Err = Y - Yc,
+            Bias = case abs(Err) < 100.0 of
+                       true -> max(-20.0, min(20.0, Bias0 - ?KI * Err / (1.5 * Nm * maps:get(tau_s, swarm_formation:defaults()))));
+                       false -> Bias0
+                   end,
+            Target = #{yc => Y, rho => 0.0, alpha => 0.0, beta => 0.0, rho_z => 0.0,
+                       xc_bias_m => Bias - Ydot / (1.5 * Nm)},
             Plan = swarm_formation:plan(Nm, Rel, Target, (Now - T0) / ?S, #{xc_max_m => 200.0}),
-            [{Now + round(max(1.0, Tau) * ?S), Sat, Dir, Dv * ?MASS_KG / ?THRUST_N, {slot, Fid}}
-             || {Tau, Dir, Dv} <- Plan, Sat <- [Ch | [I || #{sat := I} <- Ms]]]
+            {[{Now + round(max(1.0, Tau) * ?S), Sat, Dir, Dv * ?MASS_KG / ?THRUST_N, {slot, Fid}}
+              || {Tau, Dir, Dv} <- Plan, Sat <- [Ch | [I || #{sat := I} <- Ms]]], Bias}
     end;
-slot_burns(_, _, _, _) -> [].
+slot_burns(_, F, _, _) -> {[], maps:get(slot_bias, F, 0.0)}.
 
 fid({slot, Fid}) -> Fid;
 fid(Fid) -> Fid.

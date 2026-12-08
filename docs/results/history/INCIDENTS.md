@@ -53,3 +53,18 @@ were lost. Both were run again with nothing beside them.
 
 An earlier stop the same morning (`collision-eagent-20261206-071202`, 07:5x, stand-in model, peak 0.30 GB)
 was also the watchdog: no build of ours was running then; the cause was another service on the host.
+
+## 7 December 2026: the J2 model, and an empty release
+
+- **The first J2 model was wrong** (found by the PQCF check, [verification-pqcf.md](../verification-pqcf.md)): 820 km
+  off along the track after a day; published in 0.2.0 and 0.3.0. Its results were measured again with the full force
+  (0.3.1). Lesson: a model consistent with itself is not therefore correct; check physics against an independent
+  reference before publishing results that depend on it.
+- **An empty release on GitHub, for about two minutes** (21:44 EET). Publishing 0.3.2, the export refused to run:
+  the PQCF gate, run just before, had changed tracked files of this archive. The publishing commands, typed inline,
+  went on regardless: they committed the removal of every file and pushed it as GitHub's `main`, tagged `v0.3.2`. Found
+  at once by the check after the push (the README not served). Repaired: the archive's changes set aside, the export
+  made on a clean tree, a commit restoring the 540 files pushed on top, the tag `v0.3.2` moved to it. The empty
+  commit stays in GitHub's history beneath it. Changed: `tools/publish/publish.sh`, which refuses a dirty tree, a
+  failed or empty export, or one with more than 10% fewer files than GitHub has, and pushes only with `--push`; and the
+  gate's own archive no longer counts as uncommitted code in its manifest.
