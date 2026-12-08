@@ -35,6 +35,8 @@ of full eagent owners is a separate experiment, documented below.
 
 ## What has been measured
 
+The whole project in one document, with its mistakes and corrections: [docs/REPORT.md](docs/REPORT.md).
+
 Every figure comes from a run archived with its configuration, raw report and console log
 ([docs/results/history](docs/results/history/HISTORY.md)); a scale is claimed only once it is measured. The runs ran on
 **host A**, an NVIDIA DGX Spark (GB10, 20 Arm cores, 128 GB unified memory) that also served language models
@@ -94,7 +96,7 @@ Spark.
 **Not demonstrated:** one million fully operational satellite agents; more than one node; 100,000 satellites with
 every Phase 2 subsystem (the gate has not run); real eagent owners beyond 20,000; the real model with formation
 owners (a scripted stand-in so far); coordinated escapes for satellites threatened at once a few kilometres apart;
-a covariance that grows with time to the encounter; gravity harmonics beyond
+a covariance from orbit determination (an along-track uncertainty growing with the time to the encounter is modelled); gravity harmonics beyond
 J2, a time-varying atmosphere and more detailed environmental models. [docs/STATUS.md](docs/STATUS.md) lists every requirement as implemented, partial or not yet.
 
 ## Running it

@@ -112,6 +112,12 @@ scenarios() ->
                                        description => <<"how well the objects' orbits are known (1-sigma along the track; "
                                                         "0.2 of it radially, 0.4 across): the engine screens and plans with a "
                                                         "catalogued orbit with such an error; 0: exact">>},
+                   object_sigma_growth_mps => #{default => 0.0, min => 0.0, max => 1.0,
+                                                description => <<"how fast the along-track uncertainty grows with "
+                                                                 "the time to the encounter (m per second of lead): "
+                                                                 "predicted t seconds ahead, 1-sigma sqrt(sigma^2 + "
+                                                                 "(g t)^2), and the catalogued orbit's error shrinks as "
+                                                                 "the encounter comes, as fresh tracking would; 0: fixed">>},
                    decision => #{default => <<"miss">>, values => [<<"miss">>, <<"probability">>],
                                  description => <<"maneuver when the predicted miss is below target_m, or when the "
                                                   "collision probability is above pc_threshold">>},
@@ -337,6 +343,7 @@ provision(Id, Scenario, #{population := N, rate := Rate, planes_per_shell := Pl,
                                           object_layout => binary_to_atom(maps:get(object_layout, P, <<"spread">>)),
                                           neighbour_km => float(maps:get(neighbour_km, P, 3.5)),
                                           object_sigma_m => float(maps:get(object_sigma_m, P, 0.0)),
+                                          object_sigma_growth_mps => float(maps:get(object_sigma_growth_mps, P, 0.0)),
                                           decision => binary_to_atom(maps:get(decision, P, <<"miss">>)),
                                           pc_threshold => float(maps:get(pc_threshold, P, 1.0e-4)),
                                           hard_body_m => float(maps:get(hard_body_m, P, 10.0)),

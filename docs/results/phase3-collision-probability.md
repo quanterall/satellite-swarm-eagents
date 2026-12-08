@@ -47,3 +47,32 @@ What it shows:
 Not yet: the covariance does not grow with time to the encounter (a fixed uncertainty at the encounter); the
 satellite's own error is its navigation's absolute error, isotropic; one realization per object; the avoidance planner
 still predicts the object in two-body motion.
+
+## An uncertainty that grows with the time to the encounter (8 December 2026)
+
+Until now each object's catalogue error had one sigma, whatever the time to its encounter. Run parameter
+`object_sigma_growth_mps` (g, default 0): predicted t seconds ahead, the along-track 1-sigma is sqrt(sigma^2 + (g t)^2).
+The catalogued orbit also carries an extra along-track error (one normal draw per object, times g t), which shrinks
+as the encounter comes, as fresh tracking would make it. So the predictions move and the probability changes from
+pass to pass. Each event shows the `object_sigma_along_m` its last assessment used, and `pc_max`.
+
+Measured, six objects planned at 200 m, 6 h warning, decision by probability (threshold 1e-4), sigma 300 m, 600x,
+repeatable:
+
+| | Fixed sigma | Growing, 0.05 m/s (6 h ahead: ~1.1 km) |
+|---|---|---|
+| passes maneuvered | 3 of 6 | 3 of 6 |
+| when the three were planned | at detection (0.02 h) | 0.02 h, **0.68 h, 1.35 h** |
+| their true misses | 1.76–2.21 km | 1.63–1.86 km |
+| the three not maneuvered (probability under 1e-4 throughout) | true miss 200 m | true miss 200 m |
+
+Early on, a larger uncertainty spreads the probability thin (dilution). Two passes started under the threshold
+(7.6e-5 and 9.1e-5) and crossed it only as the encounter came and the uncertainty shrank, so their maneuvers came
+later. With sigma 200 m no pass crossed the threshold in either mode. There the planned miss is nearly radial, the
+radial sigma is 0.2 of the along-track one, and a 200 m radial miss with 40 m of radial uncertainty is improbable to
+hit; the true passes stayed at 200 m. Both are properties of deciding by this probability at this threshold, not
+errors. An API test checks the sigma's growth (618 m three hours ahead at 0.05 m/s and 300 m).
+
+Not yet: the radial and cross-track parts growing too (only the along-track one grows); a covariance from an orbit
+determination instead of a model; the satellites' own covariance (their navigation error enters as a constant).
+

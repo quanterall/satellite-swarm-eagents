@@ -132,7 +132,8 @@ handle_call({configure, Cfg}, _From, _S) ->
         train -> train(maps:get(objects, Cfg), Win, maps:get(miss0_m, Cfg), T0);
         spread -> {place(maps:get(objects, Cfg), Win, maps:get(miss0_m, Cfg)), []}
     end,
-    Objs = [catalogued(O, Sigma) || O <- Placed],
+    Growth = float(maps:get(object_sigma_growth_mps, Cfg, 0.0)),
+    Objs = [growing(catalogued(O, Sigma), Growth) || O <- Placed],
     _ = Train =/= [] andalso
         [swarm_events:emit(neighbour_placed, info, [Id, hd(Train)], #{along_track_m => D, train => true})
          || {Id, D} <- train_offsets(Train)],
@@ -260,7 +261,25 @@ catalogued(#{id := Id, pos_m := R, vel_mps := V, tca_s := W} = O, Sigma) ->
     O#{pos_m := Rc, vel_mps := V1, truth_pos_m => R, truth_vel_mps => V, sigma_rtn => Srtn,
        catalog_error_m => #{radial => Er * element(1, Srtn), along_track => Et * Sigma, normal => En * element(3, Srtn)}}.
 
-at_truth(#{truth_pos_m := R, truth_vel_mps := V} = O, Now) -> at(O#{pos_m := R, vel_mps := V}, Now);
+%% The catalogue's uncertainty growing with the time to the encounter (parameter
+%% object_sigma_growth_mps, g): predicted from t seconds ahead the along-track 1-sigma is
+%% sqrt(sigma^2 + (g t)^2), and the catalogued orbit carries an extra along-track error
+%% Eg g t (Eg one normal draw per object) that shrinks as the encounter comes, as fresh
+%% tracking would make it. With g = 0 the error and its sigma are fixed, as before.
+growing(O, G) when G == 0.0 -> O#{growth_mps => 0.0};
+growing(#{id := Id} = O, G) ->
+    {Eg, _} = rand:normal_s(rand:seed_s(exsss, {erlang:phash2({Id, growth}), 7, 13})),
+    O#{growth_mps => G, growth_draw => Eg}.
+
+%% the object's sigma (radial, along-track, normal) predicted Left seconds before its encounter
+sigma_rtn(#{sigma_rtn := {Sr, St, Sn}, growth_mps := G}, Left) when G > 0 ->
+    {Sr, math:sqrt(St * St + sq(G * max(0.0, Left))), Sn};
+sigma_rtn(#{sigma_rtn := S}, _) -> S.
+
+sq(X) -> X * X.
+
+at_truth(#{truth_pos_m := R, truth_vel_mps := V} = O, Now) ->
+    at(maps:remove(growth_mps, O#{pos_m := R, vel_mps := V}), Now);
 at_truth(O, Now) -> at(O, Now).
 
 %% the collision probability of an event now: from the catalogued object and the
@@ -285,11 +304,12 @@ assess(Sat, Obj, Now, Left) ->
             {ok, Rs, Vs, _} = swarm_orbit:propagate(R, V, Tc),
             {ok, Ro, Vo, _} = swarm_orbit:propagate(element(1, O), element(2, O), Tc),
             Nav = case swarm_nav:sigma(swarm_nav:mode()) of none -> 0.0; #{abs_m := A} -> A end,
-            Cov = swarm_pc:add(swarm_pc:cov_rtn({Ro, Vo}, maps:get(sigma_rtn, Obj)),
+            Cov = swarm_pc:add(swarm_pc:cov_rtn({Ro, Vo}, sigma_rtn(Obj, Left)),
                                [[Nav * Nav, 0.0, 0.0], [0.0, Nav * Nav, 0.0], [0.0, 0.0, Nav * Nav]]),
             {_, C2} = swarm_pc:plane({Rs, Vs}, {Ro, Vo}, Cov, x),
             #{miss_m => Miss, true_miss_m => True, pc => swarm_pc:pc({Rs, Vs}, {Ro, Vo}, Cov, Hbr, x),
-              required_miss_m => swarm_pc:required_miss(C2, Hbr, Thr)}
+              required_miss_m => swarm_pc:required_miss(C2, Hbr, Thr),
+              object_sigma_along_m => element(2, sigma_rtn(Obj, Left))}
     end.
 
 pc_cfg() -> persistent_term:get({?MODULE, pc}, #{sigma => 0.0, decision => miss, threshold => 1.0e-4, hard_body_m => 10.0}).
@@ -419,6 +439,12 @@ pass(Now, #{objects := Objs, events := Evs0, passes := Ps, cfg := Cfg} = S) ->
 
 %% with the run's perturbations (swarm_conjunction:advance/2), as the satellites move
 %% and as the object was placed; its drag at the nominal coefficient
+at(#{pos_m := R, vel_mps := V, epoch_ns := E, growth_mps := G, growth_draw := Eg, tca_s := W}, Now) when G > 0 ->
+    %% the catalogue as it is at Now: the extra along-track error of a prediction from
+    %% the encounter's distance in time, the object moved by it along its orbit
+    Left = max(0.0, (E + W * ?S - Now) / ?S),
+    {R1, V1} = swarm_conjunction:advance({R, V}, (Now - E) / ?S),
+    swarm_conjunction:advance({R1, V1}, Eg * G * Left / swarm_orbit:norm(V1));
 at(#{pos_m := R, vel_mps := V, epoch_ns := E}, Now) ->
     swarm_conjunction:advance({R, V}, (Now - E) / ?S).
 
@@ -477,9 +503,16 @@ step_event(Now, #{tca_ns := Tca, object_a := Sat, object_b := Oid} = Ev, Objs, T
                    (ets:member(?AGENTS, Sat)
                     orelse catch_list(fun() -> eagent_approvals:list(#{status => pending, instance => Sat}) end) =/= [])),
     Obj = hd([O || #{id := I} = O <- Objs, I =:= Oid]),
-    #{miss_m := Predicted, pc := Pc, true_miss_m := TrueMiss, required_miss_m := Req} = assess(Sat, Obj, Now, Left),
+    #{miss_m := Predicted, pc := Pc, true_miss_m := TrueMiss, required_miss_m := Req} = A = assess(Sat, Obj, Now, Left),
     Ev1 = Ev#{miss_distance_m := Predicted, pc => Pc, true_miss_m => TrueMiss, required_miss_m => Req,
-              pc_at_detection => maps:get(pc_at_detection, Ev, Pc)},
+              pc_at_detection => maps:get(pc_at_detection, Ev, Pc),
+              %% the object's along-track uncertainty this assessment used, and the largest Pc seen
+              object_sigma_along_m => case maps:get(object_sigma_along_m, A, null) of null -> null; Sg -> round(Sg) end,
+              pc_max => case {Pc, maps:get(pc_max, Ev, null)} of
+                            {P1, null} -> P1;
+                            {P1, P0} when is_number(P1) -> max(P1, P0);
+                            {_, P0} -> P0
+                        end},
     %% a maneuvered event is planned again only when 5% short of the target (by
     %% probability: 50% over the threshold), so the small changes from pass to pass do
     %% not set off burns of a few mm/s

@@ -12,7 +12,30 @@ api_test_() ->
       {timeout, 120, fun formation_relocates/0},
       {timeout, 120, fun reference_lost/0},
       {timeout, 180, fun collision_returns/0},
-      {timeout, 180, fun train_keeps_running/0}]}.
+      {timeout, 180, fun train_keeps_running/0},
+      {timeout, 120, fun sigma_grows_with_lead/0}]}.
+
+%% the object's uncertainty grows with the time to the encounter: three hours ahead at
+%% 0.05 m/s, sqrt(300^2 + 540^2) = 618 m along the track, not 300 m
+sigma_grows_with_lead() ->
+    {201, #{<<"run_id">> := Id}} =
+        post("/runs", #{<<"scenario_id">> => <<"collision">>,
+                        <<"params">> => #{<<"population">> => 120, <<"rate">> => 60, <<"planes_per_shell">> => 2,
+                                          <<"warning_h">> => 3, <<"object_sigma_m">> => 300,
+                                          <<"object_sigma_growth_mps">> => 0.05, <<"decision">> => <<"probability">>}}),
+    R = binary_to_list(Id),
+    ok = wait_running(R, 50),
+    S = wait_sigma(R, 100),
+    ?assert(S > 550 andalso S < 640),
+    {200, #{<<"state">> := <<"stopped">>}} = post("/runs/" ++ R ++ "/stop", #{}).
+
+wait_sigma(_, 0) -> error(no_event);
+wait_sigma(R, K) ->
+    {200, #{<<"events">> := Evs}} = http_get("/runs/" ++ R ++ "/conjunctions"),
+    case [S || #{<<"object_sigma_along_m">> := S} <- Evs, is_number(S)] of
+        [S | _] -> S;
+        [] -> timer:sleep(300), wait_sigma(R, K - 1)
+    end.
 
 %% a train of five satellites, each threatened: the run goes on past the maneuvers (a
 %% manager retrying busy followers in a loop with nothing changed once froze a
