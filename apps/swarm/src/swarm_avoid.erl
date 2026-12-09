@@ -26,6 +26,24 @@
 %% delay_s (default 0): the burns start that long from now (an owner agent's run
 %% and its approval): the satellites coast until then, and the plan is made for it.
 %%
+%% keep_tiers (default [[]]): the satellites' other passes the maneuver must keep
+%% clear, in tiers tried in turn: [[#{sat, object, rv, target_m}]], rv the other
+%% object now. A satellite threatened by several objects, its own or a joined
+%% escape's, gets one escape for all of them: the delta-v is searched for the
+%% least miss over the object and every pass of the tier (each against its own
+%% target). The first tier with a safe maneuver is taken (the plan's kept_passes
+%% says how many passes it kept); the conjunction manager gives every open pass,
+%% then those already made safe, then none. When only the empty tier has a safe
+%% maneuver, that one keeps the object clear by giving up the satellite's other
+%% passes (a pass made safe before can be brought back to a few hundred metres).
+%% So then the compromise of the first tier is taken instead, if it exists: the
+%% maneuver, on a grid of delta-v up to the largest allowed, whose worst miss over
+%% the object and the passes is the largest (the plan's compromise_m, below the
+%% target), and only if that is farther than the empty tier's own worst.
+%% join_keep (default []): the neighbours' passes already made safe, in the same
+%% form: a neighbour joins an escape only if these stay clear, whatever tier the
+%% plan took.
+%%
 %% {ok, Plan} | {error, {no_safe_maneuver, Best}}: no delta-v up to the longest
 %% burn the policy allows, and that ends two steps before the closest approach,
 %% clears the object (too little warning).
@@ -36,7 +54,44 @@
 -define(DV0, 0.001).             %% first delta-v tried, m/s
 -define(BISECT, 12).
 
-plan(#{sats := Sats, object := Obj, tca_s := Tca, target_m := Target, horizon_s := H} = Req) ->
+plan(Req) ->
+    tiers(Req, maps:get(keep_tiers, Req, [[]])).
+
+tiers(Req, [Keep]) -> plan_keeping(Req, Keep);
+tiers(Req, [Keep | _] = Tiers) when Keep =/= [] ->
+    case try_tiers(Req, Tiers) of
+        {ok, _} = Ok -> Ok;
+        {dropped, Dropped} ->
+            %% only by giving up the satellites' other passes: the first tier's compromise,
+            %% if its worst is farther than the escape that gives them up
+            case plan_keeping(Req#{compromise => true}, Keep) of
+                {ok, #{compromise_m := C} = P} ->
+                    case worst_with(Req, Keep, Dropped) of
+                        W when C > W -> {ok, P#{dropped_worst_m => W}};
+                        _ -> Dropped
+                    end;
+                _ -> Dropped
+            end
+    end;
+tiers(Req, [_ | More]) -> tiers(Req, More).
+
+%% the tiers with passes in turn, then the empty one: {ok, Plan} of a tier with passes,
+%% or {dropped, Result} of the empty one
+try_tiers(Req, [[]]) -> {dropped, plan_keeping(Req, [])};
+try_tiers(Req, [Keep | More]) ->
+    case plan_keeping(Req, Keep) of
+        {ok, _} = Ok -> Ok;
+        {error, _} -> try_tiers(Req, More)
+    end.
+
+%% the worst miss, over the object and the passes Keep, of the escape the empty tier
+%% found (its own target for each, scaled to the plan's)
+worst_with(Req, Keep, {ok, #{direction := Dir, dv_mps := Dv}}) ->
+    {ok, #{compromise_m := W}} = plan_keeping(Req#{compromise => true, fixed => {Dir, Dv}}, Keep),
+    W;
+worst_with(_, _, _) -> 0.0.
+
+plan_keeping(#{sats := Sats, object := Obj, tca_s := Tca, target_m := Target, horizon_s := H} = Req, Keep) ->
     Step = maps:get(step_s, Req, 60.0),
     Others = maps:get(others, Req, []),
     MaxBurn = maps:get(max_burn_s, ese_safety:policy()),
@@ -54,21 +109,53 @@ plan(#{sats := Sats, object := Obj, tca_s := Tca, target_m := Target, horizon_s 
     Before = [{Id, maps:get(miss_m, swarm_conjunction:closest_traj(swarm_conjunction:trajectory(rv(S), 0.0, Grid * Step, Step), ObjTraj))}
               || {Id, S} <- Sats],
     MissOf = fun(S, Dir, Dv) -> miss_after(S, ObjTraj, Dir, Dv, Step, Delay) end,
-    MissAfter = fun(Dir, Dv) -> lists:min([MissOf(S, Dir, Dv) || {_, S} <- Sats]) end,
+    %% the other passes to keep clear, each object's trajectory once
+    KeepTraj = [{KSat, KObj, swarm_conjunction:trajectory(KRv, 0.0, Grid * Step, Step), KT}
+                || #{sat := KSat, object := KObj, rv := KRv, target_m := KT} <- Keep],
+    %% a satellite's least miss over the object and its passes to keep, each scaled to
+    %% this plan's target
+    MissAll = fun({Id, S}, Dir, Dv) ->
+                  P = predict(S, Dir, Dv, Step, Delay),
+                  lists:min([maps:get(miss_m, against(P, ObjTraj)) |
+                             [maps:get(miss_m, against(P, KT)) * Target / KTgt || {KId, _, KT, KTgt} <- KeepTraj, KId =:= Id]])
+              end,
+    MissAfter = fun(Dir, Dv) -> lists:min([MissAll(S, Dir, Dv) || S <- Sats]) end,
     %% the delta-v searched on the satellite passing closest (one satellite per try, not
     %% the cluster), then checked for the whole cluster and raised by a quarter while one
     %% falls short (at most six times); failing that, searched on the whole cluster
     {Closest, _} = hd(lists:keysort(2, Before)),
-    First = proplists:get_value(Closest, Sats),
-    Tries = [{Dir, case search(fun(Dv) -> MissOf(First, Dir, Dv) end, Target, MaxDv) of
+    First = {Closest, proplists:get_value(Closest, Sats)},
+    Tries = case maps:get(fixed, Req, undefined) of
+        {FDir, FDv} -> [{FDir, {ok, FDv}}];
+        undefined ->
+            [{Dir, case search(fun(Dv) -> MissAll(First, Dir, Dv) end, Target, MaxDv) of
                        {ok, Dv0} ->
                            case whole(MissAfter, Dir, Dv0, Target, MaxDv, 6) of
                                {ok, _} = Ok -> Ok;
                                error -> search(fun(Dv) -> MissAfter(Dir, Dv) end, Target, MaxDv)
                            end;
                        error -> error
-                   end} || Dir <- [prograde, retrograde]],
-    case lists:sort([{Dv, Dir} || {Dir, {ok, Dv}} <- Tries, MaxDv > 0]) of
+                   end} || Dir <- [prograde, retrograde]]
+    end,
+    %% a compromise: when no delta-v reaches the target, the one whose worst miss is the
+    %% largest (on a grid up to the largest allowed), if it is farther than no maneuver
+    Compromise = case {maps:get(compromise, Req, false), [x || {_, {ok, _}} <- Tries]} of
+        {true, []} when MaxDv > 0 ->
+            {BestM, BestDv, BestDir} = lists:max([{MissAfter(D, MaxDv * math:pow(2, -K / 2)), MaxDv * math:pow(2, -K / 2), D}
+                                                  || D <- [prograde, retrograde], K <- lists:seq(0, 20)]),
+            case BestM > MissAfter(prograde, 1.0e-6) of
+                true -> {BestDv, BestDir, BestM};
+                false -> none
+            end;
+        {true, _} when map_get(fixed, Req) =/= undefined ->
+            {FDir2, FDv2} = maps:get(fixed, Req), {FDv2, FDir2, MissAfter(FDir2, FDv2)};
+        _ -> none
+    end,
+    Found = case Compromise of
+        {CDv, CDir, _} -> [{CDv, CDir}];
+        none -> lists:sort([{Dv, Dir} || {Dir, {ok, Dv}} <- Tries, MaxDv > 0])
+    end,
+    case Found of
         [] when MaxDv =< 0 ->
             {error, {no_safe_maneuver, #{best_miss_m => lists:min([B || {_, B} <- Before]), direction => none,
                                          max_dv_mps => 0.0, tca_s => Tca}}};
@@ -97,8 +184,16 @@ plan(#{sats := Sats, object := Obj, tca_s := Tca, target_m := Target, horizon_s 
                         %% one whose manager refused is given as {Id, R, V}); failing that, the
                         %% one whose closest new approach is farthest (reported, not hidden)
                         Full = maps:from_list([{Id, St} || {Id, St} <- Others, is_map(St)]),
-                        Joinable = [C || {_, _, Conf} = C <- Checked,
-                                         lists:all(fun(#{other := O}) -> is_map_key(O, Full) end, Conf)],
+                        %% a neighbour joins only if its passes already made safe stay clear
+                        JoinKeep = [{KSat, KObj, swarm_conjunction:trajectory(KRv, 0.0, Grid * Step, Step), KT}
+                                    || #{sat := KSat, object := KObj, rv := KRv, target_m := KT} <- maps:get(join_keep, Req, [])],
+                        Keeps = fun(O, Dir0, Dv0) ->
+                                    P = predict(maps:get(O, Full), Dir0, Dv0, Step, Delay),
+                                    lists:all(fun({KId, _, KT, KTgt}) -> KId =/= O orelse maps:get(miss_m, against(P, KT)) >= KTgt end,
+                                              JoinKeep)
+                                end,
+                        Joinable = [C || {Dv0, Dir0, Conf} = C <- Checked,
+                                         lists:all(fun(#{other := O}) -> is_map_key(O, Full) andalso Keeps(O, Dir0, Dv0) end, Conf)],
                         {Dv1, Dir1, Conf} =
                             case Joinable of
                                 [J | _] -> J;
@@ -114,7 +209,7 @@ plan(#{sats := Sats, object := Obj, tca_s := Tca, target_m := Target, horizon_s 
             MovedOthers = [{Id, Traj(swarm_conjunction:advance({R0, V0}, -D))}
                            || {Id, St} <- YieldStates, {D, {R0, V0}} <- [predict(St, Dir, Dv, Step, Delay)]]
                           ++ [O || {Id, _} = O <- OthersTraj, not lists:member(Id, Yield)],
-            {ok, #{direction => Dir, dv_mps => Dv, tca_s => Tca, target_m => Target, delay_s => Delay,
+            Plan = #{direction => Dir, dv_mps => Dv, tca_s => Tca, target_m => Target, delay_s => Delay,
                    burns => [#{sat => Id, duration_s => burn_s(S, Dv)} || {Id, S} <- Sats],
                    propellant_kg => [#{sat => Id, kg => propellant(S, Dv)} || {Id, S} <- Sats],
                    predicted => [#{sat => Id, miss_before_m => B, miss_after_m => MissOf(S, Dir, Dv)}
@@ -123,7 +218,13 @@ plan(#{sats := Sats, object := Obj, tca_s := Tca, target_m := Target, horizon_s 
                    cluster_min_distance_after_m => cluster_min(Moved, H, Step),
                    new_conjunctions => new_conjunctions(Moved, MovedOthers, Target, Already),
                    yield => [#{sat => Id, duration_s => burn_s(St, Dv)} || {Id, St} <- YieldStates],
-                   rejected => Rejected}}
+                   rejected => Rejected,
+                   kept_passes => length(Keep)},
+            {ok, case Compromise of
+                     {_, _, CM} -> Plan#{compromise_m => CM};
+                     none -> Plan
+                 end}
+
     end.
 
 %% The least dv in (0, MaxDv] with F(dv) >= Target: doubling, then bisection.

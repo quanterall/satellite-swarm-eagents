@@ -71,9 +71,14 @@ Latency to completion and stale results are not measured and so not served.
   provisioned altitude.
   Positions are exact (two-body, no covariance): `risk_class` comes from the miss distance alone.
   An event's `response_status` is its outcome: `screened`, `planned`, `asked`, `commanded`, `rejected` (a refused
-  burn, tried again later: not final), `resolved` (final unless it falls 5% short again), `escalated` (final). The
+  burn, tried again later: not final), `resolved` (final unless it falls 5% short again), `compromised` (short of the target as planned: no escape kept the
+  satellite's other passes clear, so the one whose worst miss is farthest was taken; the plan's `compromise_m`; it
+  counts as not resolved), `escalated` (final). A plan also says `kept_passes`: how many of the satellite's other
+  passes its escape kept clear. The
   closest approach behind it: `passed: true`. The return to the slot after it: `return_status` (`returning`,
-  `returned`) and `slot_offset_m`; every step is in `history`.
+  `returned`) and `slot_offset_m`; every step is in `history`. A satellite returns once, after the last of its
+  planned passes: an event whose satellites were returned by another has `return_merged_into` (that event's id). A
+  satellite whose return burn was refused for good is in `return_failed` (with the reasons).
 
 - **`formation`**: the constellation and `formations` formations of a reference satellite and `members` members
   (`shape` `line` or `ring`), each in a plane of its own at 600 km, independent of the management clusters, on helices.
@@ -159,6 +164,10 @@ radially, 0.4 across) at the encounter; the engine screens and plans with it. `d
 `probability` (maneuver when the collision probability is above `pc_threshold`, default 1e-4; combined radius
 `hard_body_m`, default 10). Each conjunction event gains `pc`, `pc_at_detection`, `required_miss_m` (the miss that
 brings it under the threshold) and `true_miss_m` (with the object's true orbit); the report gains `no_collision`.
+`object_sigma_growth_mps` (default 0, at most 1) makes the along-track uncertainty grow with the time to the
+encounter: predicted t seconds ahead, 1-sigma sqrt(sigma² + (g t)²). The catalogued orbit's error shrinks as the
+encounter nears, so decisions by probability come later. Each event gains `object_sigma_along_m` (the uncertainty its
+last assessment used) and `pc_max` (the largest probability seen).
 Details: [results/phase3-collision-probability.md](results/phase3-collision-probability.md).
 
 ### Coordination between clusters (collision scenario)
@@ -170,7 +179,9 @@ that creates no new conjunction is taken; when every escape would create one, th
 place satellites (shell `N`) on each threatened satellite's own orbit, to test it.
 `object_layout` (`spread` | `train`, default `spread`): `train` puts the threatened satellite and four more on its
 orbit 3.5 and 7 km ahead and behind, each managed alone and threatened by its own object (`objects` of them, passes two
-minutes apart); `/conjunctions` then has `train` (`min_m`, and each pair's least distance so far).
+minutes apart); `/conjunctions` then has `train`. It gives `min_m`, and for each pair its least distance so far,
+`at_sim_ns` (when) and `phase` (for both satellites: each of its conjunctions' status then, `{return,running}` or
+`{return,done}` while returning, and `burning`).
 
 `neighbour_join` (`agree` | `refuse`, default `agree`): what the manager of a satellite in the way answers when asked
 to join. On a refusal the cluster plans again without it and may have to accept a close approach to it, the farthest
@@ -184,6 +195,23 @@ an escape allows: in the plan `refused_by`, `new_conjunctions`, `new_conjunction
 atmospheric drag; each satellite's ballistic coefficient within ±10%). The run's `versions.physics_model` names the
 model and `perturbations`; its `model_version` is 4 with `j2`, 5 with `zonal`. Details and measurements:
 [results/phase5-perturbations.md](results/phase5-perturbations.md).
+
+### Starlink's shape (`layout`, every scenario)
+
+`layout`: `default` (the engine's own six shells) or `starlink-2026-12-08`. The latter gives Starlink's nine groups as
+the public catalogue showed them on 8 December 2026, scaled to `population`. Groups by inclination and mean altitude:
+
+| shell | inclination | altitude | share |
+|---|---|---|---|
+| `L43A`, `L43B` | 43° | 480, 350 km | 3,147, 328 |
+| `L53A`, `L53B` | 53° | 460, 470 km | 3,472, 288 |
+| `L53R` | 53° | 350–430 km (raising or lowering) | 989 |
+| `L70A`, `L70B`, `L70C` | 70° | 470, 480, 360 km | 655, 129, 54 |
+| `L97` | 97.5° | 470 km | 1,433 |
+
+The shares are of the catalogue's 10,495. A run of 2,000 gives L43A 600, L53A 662, L97 274 and so on. The shell names
+appear in `/catalog` (`shell`), `/status` (population by shell) and `/hierarchy` (`s-L53A`, …). Details:
+[results/starlink-scale.md](results/starlink-scale.md).
 
 ### Repeatable runs (`repeatable`, every scenario)
 

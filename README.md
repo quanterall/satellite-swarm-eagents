@@ -67,8 +67,14 @@ Spark.
   refuses, the farthest close approach an escape allows is taken and reported. After the pass the satellites return
   to where they would have been, within 0.1 m (3 m under J2 and drag). With uncertain debris orbits each pass has a
   **collision probability**, and avoidance can decide by it
-  ([probability](docs/results/phase3-collision-probability.md)). Not solved: escapes planned at the same time by
-  satellites a few kilometres apart (a train of five, each threatened: two came within 393 m of each other).
+  ([probability](docs/results/phase3-collision-probability.md)). Not solved: satellites a few kilometres apart
+  threatened by several objects at once (a train of five). A plan now keeps a satellite's other passes clear when it
+  can. When it cannot, it takes the escape whose worst miss is farthest (a `compromised` pass). That roughly doubled
+  the worst distance (451 m to 871 m), but 4–5 of 15 passes still end short of the 2 km target. With 4–6 hours of
+  warning, after fixes to the returns to the slots and checks against neighbours until a drift can be stopped,
+  the train is resolved: every pass clears, no two satellites come within 3 km, and each returns to within 440 m of
+  its slot. Sideways escapes cannot reach 2 km with these thrusters
+  ([train](docs/results/phase3-collision-avoidance.md#the-train-measured-again-when-and-why-9-december-2026)).
 
 - **Formation flying:** a formation independent of the management cluster; members keep relative orbits (helices)
   around a reference satellite, every burn through the Safety Validator. Without perturbations ten satellites stay

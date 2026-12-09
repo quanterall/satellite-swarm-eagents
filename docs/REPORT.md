@@ -1,6 +1,6 @@
 # satellite-swarm-eagents: technical report
 
-Version 0.8.0, 9 December 2026. Quanterall. Apache-2.0.
+Version 0.9.0, 9 December 2026. Quanterall. Apache-2.0.
 
 Every figure here comes from a run archived with its configuration, raw report and console log
 ([results/history](results/history/HISTORY.md)), or from a test in the repository. The detailed write-ups are in
@@ -185,10 +185,19 @@ in the engine ([fidelity-orekit](results/fidelity-orekit.md)). Further compariso
   (measured: two of three maneuvers planned 0.7 and 1.4 h later). Passes whose probability stays below the threshold
   are not maneuvered even at 200 m: a property of the rule at that threshold.
 - **Not solved: escapes planned side by side.** Five satellites 3.5 km apart on one orbit, each threatened by its own
-  object: each plan sees the others' orbits as they are, not their simultaneous escapes, and two satellites came
-  within 393 m of each other. A common escape cannot clear them all: shifting the train along its orbit moves one away
-  from its object's crossing and the next towards its own. Two further designs were measured and not kept (one came to
-  6 m).
+  object. On 8 December two satellites came within 393 m of each other. A common escape cannot clear them all:
+  shifting the train along its orbit moves one away from its object's crossing and the next towards its own. Two
+  further designs were measured and not kept (one came to 6 m). Measured again on 9 December, after later changes to
+  avoidance, the satellites stay more than 1.3 km apart. What remains is escapes that undo each other: each plan
+  handles one object, so a satellite threatened by several (its own, or through an escape it joins) gets burns that
+  work against each other. 4 of 15 passes ended short of the target, the worst at 451 m. A plan now keeps a
+  satellite's other passes clear when it can, and otherwise takes the escape whose worst miss is farthest. That
+  roughly doubled the worst distance, to 871 m, but 4–5 passes still end short. With 4–6 hours of warning every
+  pass clears. After fixes to the returns to the slots (per satellite, in pieces, the right slot) and to the escapes
+  (neighbours checked until a drift can be stopped), the train with four hours' warning is resolved: no two
+  satellites come within 3 km, and each returns to within 440 m of its slot.
+  Sideways escapes move a satellite at most about 600 m with these thrusters, too little to help
+  ([phase3](results/phase3-collision-avoidance.md#one-escape-for-all-of-a-satellites-passes-9-december-2026)).
 
 ### 4.5 Formation flying
 

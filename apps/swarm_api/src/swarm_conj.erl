@@ -80,12 +80,15 @@ summary() ->
       by_status => count_by(fun(#{response_status := St}) -> St end, maps:values(E)),
       train => train()}.
 
-%% the train's least distances so far (object_layout train), null without one
+%% the train's least distances so far (object_layout train), null without one; for each
+%% pair also when (at_sim_ns), each satellite's phase then (its conjunction's status, or
+%% its return's) and whether it was burning
 train() ->
     case snap(train, #{}) of
         M when map_size(M) =:= 0 -> null;
-        M -> #{min_m => round(lists:min(maps:values(M))),
-               pairs => [#{a => A, b => B, min_m => round(D)} || {{A, B}, D} <- lists:sort(maps:to_list(M))]}
+        M -> #{min_m => round(lists:min([D || {D, _, _} <- maps:values(M)])),
+               pairs => [#{a => A, b => B, min_m => round(D), at_sim_ns => T, phase => Ph}
+                         || {{A, B}, {D, T, Ph}} <- lists:sort(maps:to_list(M))]}
     end.
 
 snap(K, Default) ->
@@ -204,11 +207,26 @@ train_offsets([_ | Others]) -> [{Id, persistent_term:get({?MODULE, train_offset,
 
 %% the train's satellites' least distances from one another, sampled at every tick: the
 %% outcome of escapes planned side by side
-train_watch(Now, #{train := [_, _ | _] = Ids} = S) ->
-    Pos = [{Id, maps:get(pos_m, state_at(ese:whereis(Id), Now))} || Id <- Ids],
-    Pairs = [{{A, B}, swarm_orbit:norm(swarm_orbit:sub(Ra, Rb))} || {A, Ra} <- Pos, {B, Rb} <- Pos, A < B],
+train_watch(Now, #{train := [_, _ | _] = Ids, events := Evs} = S) ->
+    Sts = [{Id, state_at(ese:whereis(Id), Now)} || Id <- Ids],
+    Pos = [{Id, maps:get(pos_m, St)} || {Id, St} <- Sts],
+    Phase = fun(Id) ->
+                Burning = maps:get(active_burn, proplists:get_value(Id, Sts), undefined) =/= undefined,
+                P = maps:from_list([{maps:get(object_b, Ev), case Ev of
+                                                                 #{return := #{state := R}} -> {return, R};
+                                                                 #{response_status := St} -> St
+                                                             end}
+                                    || Ev <- maps:values(Evs), maps:get(object_a, Ev, undefined) =:= Id]),
+                #{phase => P, burning => Burning}
+            end,
     Old = maps:get(train_min, S, #{}),
-    S#{train_min => maps:from_list([{K, min(D, maps:get(K, Old, D))} || {K, D} <- Pairs])};
+    New = maps:from_list(
+            [{{A, B}, case maps:get({A, B}, Old, none) of
+                          {D0, _, _} = Keep when D0 =< D -> Keep;
+                          _ -> {D, Now, #{A => Phase(A), B => Phase(B)}}
+                      end}
+             || {A, Ra} <- Pos, {B, Rb} <- Pos, A < B, D <- [swarm_orbit:norm(swarm_orbit:sub(Ra, Rb))]]),
+    S#{train_min => New};
 train_watch(_, S) -> S.
 
 place(N, W, Miss) ->
@@ -426,6 +444,7 @@ pass(Now, #{objects := Objs, events := Evs0, passes := Ps, cfg := Cfg} = S) ->
                                     %% resolved by a maneuver: back to the slot
                                     case Ev of
                                         #{response_status := resolved, references := _} -> Ev1#{return => #{state => pending}};
+                                        #{response_status := compromised, references := _} -> Ev1#{return => #{state => pending}};
                                         _ -> Ev1
                                     end
                             end;
@@ -479,8 +498,38 @@ sev(_, _) -> info.
 
 %% -- avoidance --------------------------------------------------------------------------
 
+%% Each event in turn; a maneuver planned for one sees the others as they are by then
+%% (keep_tiers/5: a satellite's other passes, kept clear by its escape), through the
+%% process dictionary for the length of this call.
 avoid(Now, Evs, Objs, Target, Sats) ->
-    maps:map(fun(_, Ev) -> step(Now, Ev, Objs, Target, Sats) end, Evs).
+    put({?MODULE, avoiding}, {Objs, Evs}),
+    Out = maps:fold(fun(K, Ev, Acc) ->
+                        Acc1 = Acc#{K => step(Now, Ev, Objs, Target, Sats)},
+                        put({?MODULE, avoiding}, {Objs, Acc1}),
+                        Acc1
+                    end, Evs, Evs),
+    erase({?MODULE, avoiding}),
+    Out.
+
+safe_only(Keep) -> [K || #{status := St} = K <- Keep, lists:member(St, [planned, asked, commanded, resolved, compromised])].
+
+%% The passes a maneuver of these satellites must keep clear, in tiers: every open pass
+%% of theirs but this event's, then those already made safe (planned, commanded,
+%% resolved), then none. Each as swarm_avoid's keep: #{sat, object, rv, target_m}.
+keep_tiers(Ids, #{event_id := This}, Now, HorizonS, Target) ->
+    case get({?MODULE, avoiding}) of
+        {Objs, Evs} ->
+            Open = [{St, #{sat => Sat, object => Oid, target_m => Target, status => St,
+                           rv => at(hd([O || #{id := I} = O <- Objs, I =:= Oid]), Now)}}
+                    || #{event_id := E, object_a := Sat, object_b := Oid, tca_ns := Tca, response_status := St} = Ev
+                           <- maps:values(Evs),
+                       E =/= This, not maps:get(passed, Ev, false), St =/= escalated, lists:member(Sat, Ids),
+                       Tca > Now, Tca < Now + round(HorizonS * ?S)],
+            All = [K || {_, K} <- Open],
+            Safe = [K || {St, K} <- Open, lists:member(St, [planned, asked, commanded, resolved, compromised])],
+            lists:usort(fun(A, B) -> length(A) >= length(B) end, [All, Safe, []]);
+        undefined -> [[]]
+    end.
 
 step(_, #{passed := true} = Ev, _, _, _) -> Ev;
 step(_, #{response_status := escalated} = Ev, _, _, _) -> Ev;
@@ -521,13 +570,20 @@ step_event(Now, #{tca_ns := Tca, object_a := Sat, object_b := Oid} = Ev, Objs, T
         {probability, screened} when is_number(Pc) -> Pc > Thr;
         {probability, _} when is_number(Pc) -> Pc > 1.5 * Thr;
         {_, screened} -> Predicted < Target;
+        %% a compromise (swarm_avoid: no escape kept the satellite's other passes clear)
+        %% is planned again only when 5% short of the compromise itself
+        _ when is_map_key(compromise_m, Ev) -> Predicted < min(Target, maps:get(compromise_m, Ev)) * 0.95;
         _ -> Predicted < Target * 0.95
     end,
     if
         not Short, map_get(response_status, Ev) =/= screened ->
+            Outcome = case Predicted < Target of
+                true when is_map_key(compromise_m, Ev) -> compromised;    %% short of the target, as planned
+                _ -> resolved
+            end,
             Ev2 = case map_get(response_status, Ev) of
-                resolved -> Ev1;
-                _ -> emit_status(Ev1, resolved, Now)
+                Outcome -> Ev1;
+                _ -> emit_status(Ev1, Outcome, Now)
             end,
             follow(Ev2, Now, Left);
         not Short -> Ev1;                                           %% never needed a maneuver
@@ -572,10 +628,21 @@ maneuver(Now0, #{object_a := Sat} = Ev, Obj, Target, Left0) ->
     %% the satellites the maneuver could bring close (coordination between clusters):
     %% screened against each satellite of the cluster over the window, wide enough
     %% for the drift a maneuver makes
-    Others = neighbours_of(Members, States, Now, Left + 1800, L),
+    %% the escape's drift lasts until its return has stopped it: after the pass, the stop
+    %% burn, as long as the escape's (at most the longest burn). The neighbours are checked
+    %% that far (checked only to half an hour after the pass, an escape carried a satellite
+    %% past its neighbour's slot, and its return brought it back to within 5 m of it)
+    Horizon = Left + 1800 + maps:get(max_burn_s, ese_safety:policy()),
+    Others = neighbours_of(Members, States, Now, Horizon, L),
     %% planned with a 10% margin over the target
     Req = #{sats => States, object => at(Obj, Now), tca_s => Left, target_m => Target * 1.1,
-            horizon_s => Left + 1800, step_s => 60.0},
+            horizon_s => Horizon, step_s => 60.0,
+            keep_tiers => keep_tiers(Members, Ev, Now, Left + 1800, Target),
+            join_keep => case keep_tiers([Id || {Id, St} <- Others, is_map(St)], Ev, Now, Left + 1800, Target) of
+                             [_All, Safe, []] -> Safe;
+                             [OnlyOne, []] -> safe_only(OnlyOne);
+                             _ -> []
+                         end},
     {Planned, Refused} = joined_plan(Req, Others, Now, Approval, Ev),
     case Planned of
         {{ok, #{direction := Dir, burns := Burns0, dv_mps := Dv} = Plan}, Delay} ->
@@ -595,13 +662,26 @@ maneuver(Now0, #{object_a := Sat} = Ev, Obj, Target, Left0) ->
             [ese_events:emit(conjunction_coordinated, info, [maps:get(event_id, Ev)],
                                #{rejected_direction => D, conflicts => [maps:get(other, C) || C <- Cs]})
              || #{direction := D, conflicts := Cs} <- maps:get(rejected, Plan, [])],
-            Ev1 = emit_status(Ev#{attempts := maps:get(attempts, Ev) + 1, cluster => Cluster, references => Refs1,
+            Ev0 = case maps:find(compromise_m, Plan) of
+                {ok, CM} ->
+                    ese_events:emit(conjunction_coordinated, warning, [maps:get(event_id, Ev)],
+                                    #{compromise_m => round(CM), dropped_worst_m => round(maps:get(dropped_worst_m, Plan, 0.0)),
+                                      kept_passes => maps:get(kept_passes, Plan, 0)}),
+                    Ev#{compromise_m => CM};
+                error -> maps:remove(compromise_m, Ev)
+            end,
+            Ev1 = emit_status(Ev0#{attempts := maps:get(attempts, Ev) + 1, cluster => Cluster, references => Refs1,
                                   plan => #{direction => Dir, dv_mps => Dv, satellites => length(Members),
                                             delay_s => Delay, neighbours_screened => length(Others),
                                             joined => [I || #{sat := I} <- Yield],
                                             rejected => [D || #{direction := D} <- maps:get(rejected, Plan, [])],
                                             refused_by => Refused,
                                             new_conjunctions => length(NewConj),
+                                            kept_passes => maps:get(kept_passes, Plan, 0),
+                                            compromise_m => case maps:find(compromise_m, Plan) of
+                                                                {ok, CM2} -> round(CM2);
+                                                                error -> null
+                                                            end,
                                             new_conjunction_min_m => case NewConj of
                                                                          [] -> null;
                                                                          _ -> round(lists:min([M || #{miss_m := M} <- NewConj]))
@@ -688,17 +768,75 @@ command_first(Ev1, Sat, Cluster, Dir, Mine, Followers, Now) ->
 %%
 %% Each satellite that burned for the event (its accepted burns since the
 %% detection, from the events) drifts along its orbit at a rate set by its net
-%% burn. Three burns, each as long as the net burn (within the Safety Validator's
-%% limits): opposite (the drift stops), opposite again (it drifts back), and,
-%% once it has drifted back as long as it drifted away, the original direction
-%% (it stops in its slot). Then every satellite of the cluster is compared with
-%% where it would have been without any maneuver: slot_offset_m.
+%% burn. Three burns, each as long as the net burn: opposite (the drift stops),
+%% opposite again (it drifts back), and, once it has drifted back as long as it
+%% drifted away, the original direction (it stops in its slot). Then every
+%% satellite of the cluster is compared with where it would have been without any
+%% maneuver: slot_offset_m.
+%%
+%% One return per satellite, not per event (a satellite of a train is in several
+%% events; each event's return undid all its burns since that event's detection,
+%% the same burns twice):
+%%   - a return starts only when none of its satellites has another planned pass
+%%     still ahead (it would undo that pass's escape);
+%%   - the events whose returns are due together for a satellite are merged: the
+%%     earliest one returns it, from its earliest detection and slot, and the
+%%     others drop it (`return_merged_into`);
+%%   - a return burn longer than the Safety Validator's longest is made in pieces,
+%%     one after the other (refused as burn_too_long, 33 return burns of 4,083 s
+%%     were not made, while the return went on as if they had been);
+%%   - a phase moves on only once its burn is accepted: refused for now, it is
+%%     tried again at the next tick; refused for good, that satellite's return ends,
+%%     reported (`return_failed`).
 returns(Now, Evs) ->
-    maps:map(fun(_, #{return := _} = Ev) -> return_step(Now, Ev); (_, Ev) -> Ev end, Evs).
+    Pending = lists:sort([K || {K, #{return := #{state := pending}}} <- maps:to_list(Evs)]),
+    Evs1 = lists:foldl(fun(K, Acc) -> start_return(Now, K, Acc) end, Evs, Pending),
+    maps:map(fun(_, #{return := #{state := running}} = Ev) -> return_step(Now, Ev); (_, Ev) -> Ev end, Evs1).
 
-return_step(Now, #{return := #{state := pending}, references := Refs, history := [#{sim_ns := Det} | _]} = Ev) ->
-    Burns = [E || #{entity_ids := [Id], sim_time_ns := T, payload := #{type := burn, status := accepted}} = E
-                    <- ese_events:since(0, [command_decided], 1_000_000), is_map_key(Id, Refs), T >= Det],
+%% the satellites an event moved or plans to move: the threatened one and its references
+event_sats(Ev) -> lists:usort([maps:get(object_a, Ev) | maps:keys(maps:get(references, Ev, #{}))]).
+
+detection(#{history := [#{sim_ns := Det} | _]}) -> Det.
+
+start_return(Now, K, Evs) ->
+    case maps:get(K, Evs) of
+        #{return := #{state := pending}, references := Refs} = Ev when map_size(Refs) > 0 ->
+            Ids = maps:keys(Refs),
+            Ahead = [K2 || {K2, E2} <- maps:to_list(Evs), K2 =/= K, not maps:get(passed, E2, false),
+                           lists:member(maps:get(response_status, E2), [planned, asked, commanded, rejected, resolved, compromised]),
+                           lists:any(fun(I) -> lists:member(I, Ids) end, event_sats(E2))],
+            case Ahead of
+                [_ | _] -> Evs;                                     %% wait: a pass of theirs is still ahead
+                [] ->
+                    %% the other events due to return the same satellites, merged into this one
+                    Others = [{K2, E2} || {K2, #{return := #{state := pending}, references := R2} = E2} <- maps:to_list(Evs),
+                                          K2 =/= K, lists:any(fun(I) -> is_map_key(I, R2) end, Ids)],
+                    Mine = [{K, Ev} | Others],
+                    %% each satellite against its earliest recorded state (its slot without any
+                    %% maneuver), undoing the burns started since (by an event's detection: a
+                    %% satellite that joined that event's escape later was recorded then, after
+                    %% escapes of its own, and its slot came out kilometres off)
+                    Refs1 = maps:from_list([{I, hd(lists:keysort(3, [maps:get(I, R) || {_, #{references := R}} <- Mine,
+                                                                                         is_map_key(I, R)]))}
+                                            || I <- Ids]),
+                    Since = maps:map(fun(_, {_, _, T0}) -> T0 end, Refs1),
+                    Evs1 = lists:foldl(fun({K2, #{references := R2} = E2}, Acc) ->
+                                           R3 = maps:without(Ids, R2),
+                                           E3 = E2#{references := R3, return_merged_into => maps:get(event_id, Ev)},
+                                           Acc#{K2 := case map_size(R3) of
+                                                          0 -> E3#{return := #{state => done}, return_status => returned};
+                                                          _ -> E3
+                                                      end}
+                                       end, Evs, Others),
+                    Evs1#{K := begin_return(Now, Ev#{references := Refs1}, Since)}
+            end;
+        _ -> Evs
+    end.
+
+begin_return(Now, #{references := Refs} = Ev, Since) ->
+    Burns = [E || #{entity_ids := [Id], sim_time_ns := T, payload := #{type := burn, status := accepted} = P} = E
+                    <- ese_events:since(0, [command_decided], 1_000_000), is_map_key(Id, Refs),
+                    max(T, maps:get(start_ns, P, T)) >= maps:get(Id, Since)],
     Nets = maps:from_list(
              [{Id, #{sign => Sg, d => abs(Net), tbar => Tbar, phase => 0, next_at => Now}}
               || {Id, Bs} <- maps:to_list(maps:groups_from_list(fun(#{entity_ids := [I]}) -> I end, Burns)),
@@ -707,11 +845,12 @@ return_step(Now, #{return := #{state := pending}, references := Refs, history :=
                  Sg <- [case Net > 0 of true -> 1; false -> -1 end],
                  %% from each burn's start: a burn planned ahead starts after its command was
                  %% accepted (taken from the acceptance, the drift back lasted too long and
-                 %% every satellite ended ~114 m past its slot)
-                 Tbar <- [lists:sum([max(T, maps:get(start_ns, P, T)) * maps:get(duration_s, P)
-                                     || #{sim_time_ns := T, payload := P} <- Bs]) /
-                          lists:sum([maps:get(duration_s, P) || #{payload := P} <- Bs])]]),
-    note(Ev#{return := #{state => running, t_stop => Now, sats => Nets}, return_status => returning}, returning, Now);
+                 %% every satellite ended ~114 m past its slot). Weighted with each burn's sign:
+                 %% the drift is Net * (t - Tbar) only so (burns in both directions)
+                 Tbar <- [lists:sum([sign(maps:get(direction, P)) * max(T, maps:get(start_ns, P, T)) * maps:get(duration_s, P)
+                                     || #{sim_time_ns := T, payload := P} <- Bs]) / Net]]),
+    note(Ev#{return := #{state => running, t_stop => Now, sats => Nets}, return_status => returning}, returning, Now).
+
 return_step(Now, #{return := #{state := running, sats := Sats} = R, cluster := Cluster, references := Refs} = Ev) ->
     Sats1 = maps:map(fun(Id, X) -> return_sat(Now, Id, Cluster, X) end, Sats),
     case lists:all(fun(#{phase := P}) -> P >= 4 end, maps:values(Sats1)) of
@@ -719,60 +858,87 @@ return_step(Now, #{return := #{state := running, sats := Sats} = R, cluster := C
         true ->
             %% compared with an orbit with no maneuvers at all: a satellite that also kept its
             %% altitude (station keeping) is not comparable, and is shown apart
-            [#{sim_ns := Det} | _] = maps:get(history, Ev),
+            Det = lists:min([detection(Ev) | [T || {_, {_, _, T}} <- maps:to_list(Refs)]]),
             %% (a burn still running at the detection counts: it changes the orbit after it)
             Other = lists:usort([I || #{entity_ids := [I], sim_time_ns := T, payload := #{duration_s := D}}
                                          <- ese_events:since(0, [procedure_burn], 1_000_000),
                                       T + round(D * ?S) >= Det]),
             Offs = [{Id, offset(Id, Ref, Now)} || {Id, Ref} <- maps:to_list(Refs)],
             Ms = [M || {Id, M} <- Offs, is_number(M), not lists:member(Id, Other)],
+            Failed = maps:from_list([{Id, Why} || {Id, #{failed := Why}} <- maps:to_list(Sats1)]),
             note(Ev#{return := R#{state => done, sats := Sats1},
                             slot_offset_m => #{max => case Ms of [] -> null; _ -> lists:max(Ms) end,
                                                mean => case Ms of [] -> null; _ -> lists:sum(Ms) / length(Ms) end,
                                                satellites => maps:from_list(Offs),
                                                other_maneuvers => [I || I <- Other, is_map_key(I, Refs)]},
+                            return_failed => Failed,
                             return_status => returned},
                         returned, Now)
     end;
 return_step(_, Ev) -> Ev.
 
-%% one satellite's next return burn, when due (or up to a minute before: it is commanded to
-%% start at its time) and nothing of it is in progress
-return_sat(Now, Id, Cluster, #{phase := P, next_at := At, sign := Sg, d := D} = X) when P < 4, Now >= At - 60 * ?S ->
+%% one satellite's next return burn (or the next piece of it), when due (or up to a minute
+%% before: it is commanded to start at its time) and nothing of it is in progress
+return_sat(Now, _Id, _Cluster, #{phase := 3, next_at := At} = X) when Now >= At -> X#{phase := 4};
+return_sat(Now, Id, Cluster, #{phase := P, next_at := At, sign := Sg, d := D} = X) when P < 3, Now >= At - 60 * ?S ->
     case busy_sat(Id) of
         true -> X;
         false ->
-            Back = dir(-Sg), Fwd = dir(Sg),
-            case P of
-                %% each burn starts when it is due (At), not when it is found due
-                0 -> order(Id, Cluster, Back, D, At),
-                     %% the drift back starts a whole number of orbits after the burns that
-                     %% started the drift: then the four burns' oscillations (each leaves an
-                     %% ellipse ~4 dv/n along the track) cancel. Started as soon as the stop
-                     %% had ended, the satellites came back to some 50 m from their slots.
-                     T1 = max(Now, At) + round((D + 120) * ?S),
-                     Per = round(period(Id) * ?S),
-                     Tb = round(maps:get(tbar, X)),
-                     X#{phase := 1, t_stop0 => max(Now, At), next_at := Tb + Per * ceil((T1 - Tb) / Per)};
-                1 -> order(Id, Cluster, Back, D, At),
-                     %% drift back as long as it drifted away (from the burns' mean time to the stop)
-                     Away = maps:get(t_stop0, X, Now) - maps:get(tbar, X),
-                     X#{phase := 2, next_at := max(Now, At) + round(max(0, Away))};
-                2 -> order(Id, Cluster, Fwd, D, At), X#{phase := 3, next_at := max(Now, At) + round((D + 120) * ?S)};
-                3 -> X#{phase := 4}
+            Dir = case P of 2 -> dir(Sg); _ -> dir(-Sg) end,
+            Left = maps:get(left, X, D),
+            Piece = min(Left, float(maps:get(max_burn_s, ese_safety:policy())) - 1.0),
+            Start = max(Now, At),
+            case order(Id, Cluster, Dir, Piece, Start) of
+                {refused, Reasons} ->
+                    case permanent(Reasons) of
+                        true -> X#{phase := 4, failed => Reasons};
+                        false -> X                                  %% tried again at the next tick
+                    end;
+                accepted ->
+                    First = maps:get(first, X, Start),
+                    case Left - Piece of
+                        More when More > 0.5 ->
+                            %% the next piece once this one has ended
+                            X#{left => More, first => First, next_at := Start + round(Piece * ?S)};
+                        _ ->
+                            next_phase(P, Now, Id, maps:without([left, first], X), First, D)
+                    end
             end
     end;
 return_sat(_, _, _, X) -> X.
+
+%% the phase after the burn that started at First (its pieces one after the other)
+next_phase(0, _Now, Id, X, First, D) ->
+    %% the drift back starts a whole number of orbits after the burns that started the
+    %% drift: then the four burns' oscillations (each leaves an ellipse ~4 dv/n along the
+    %% track) cancel. Started as soon as the stop had ended, the satellites came back to
+    %% some 50 m from their slots.
+    T1 = First + round((D + 120) * ?S),
+    Per = round(period(Id) * ?S),
+    Tb = round(maps:get(tbar, X)),
+    X#{phase := 1, t_stop0 => First, next_at := Tb + Per * ceil((T1 - Tb) / Per)};
+next_phase(1, Now, _Id, X, First, _D) ->
+    %% drift back as long as it drifted away (from the burns' mean time to the stop)
+    Away = maps:get(t_stop0, X, Now) - maps:get(tbar, X),
+    X#{phase := 2, next_at := First + round(max(0, Away))};
+next_phase(2, _Now, _Id, X, First, D) ->
+    X#{phase := 3, next_at := First + round((D + 120) * ?S)}.
 
 period(Id) ->
     #{pos_m := R, vel_mps := V} = sat_owner:physics_state(ese:whereis(Id)),
     A = -swarm_orbit:mu() / (2 * swarm_orbit:energy(R, V)),
     2 * math:pi() * math:sqrt(A * A * A / swarm_orbit:mu()).
 
+%% accepted | {refused, Reasons}. With owner agents the agent is asked and decides later
+%% (its approval): taken as accepted here.
 order(Id, Cluster, Dir, D, At) ->
     case eagent_owners() of
-        true -> ask(Id, Cluster, Dir, D, 0, <<"the debris object has passed; to bring the satellite back to its slot">>);
-        false -> burn(Id, Cluster, Dir, D, At)
+        true -> _ = ask(Id, Cluster, Dir, D, 0, <<"the debris object has passed; to bring the satellite back to its slot">>),
+                accepted;
+        false -> case burn(Id, Cluster, Dir, D, At) of
+                     {accepted, _} -> accepted;
+                     {_, Reasons} -> {refused, Reasons}
+                 end
     end.
 
 busy_sat(Id) ->

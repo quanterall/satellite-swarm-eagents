@@ -504,8 +504,10 @@ evaluate(Run, Series) ->
                           false -> [E || #{miss_at_detection_m := M0} = E <- Evs, M0 < T]
                       end,
             _ = Run,
-            Escalated = [maps:get(event_id, E) || #{response_status := escalated} = E <- Threats],
-            Unresolved = [maps:get(event_id, E) || #{response_status := St} = E <- Threats, St =/= resolved, St =/= escalated],
+            %% a compromise is short of the target too: not resolved, like an escalation
+            Escalated = [maps:get(event_id, E) || #{response_status := St} = E <- Threats, St =:= escalated orelse St =:= compromised],
+            Unresolved = [maps:get(event_id, E) || #{response_status := St} = E <- Threats, St =/= resolved, St =/= escalated,
+                                                   St =/= compromised],
             Passed = [E || E <- Threats, maps:get(passed, E, false)],
             Short = case Prob of
                         true -> [maps:get(event_id, E) || #{pc := Pc} = E <- Passed, is_number(Pc), Pc > 1.5 * Thr];

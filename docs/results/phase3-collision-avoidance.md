@@ -185,6 +185,151 @@ since the burns got a planned start) were tried again in a loop that nothing cou
 run the clock waits for the manager, so the run froze at its first pass. They are now tried once a tick; an API test
 runs a train past its maneuvers.
 
+## The train measured again: when, and why (9 December 2026)
+
+The train watch now records, for each pair, when it came closest and every conjunction's phase for both satellites
+then. Same case as above: 1,000 satellites, 600x, repeatable, five objects, 10 simulated hours
+([train-when-20261209-130742](history/train-when-20261209-130742/), commit `54ed7bf`).
+
+| | No perturbations | J2 and drag |
+|---|---|---|
+| conjunctions found | 15 | 15 |
+| resolved / escalated | 4 / 4 (451, 1,034, 1,454, 1,788 m) | 4 / 4 (460, 1,044, 1,466, 1,787 m) |
+| the train's closest two satellites | 1,358 m, at 4.4 h | 1,387 m, at 4.4 h |
+
+**The baseline has moved since 8 December.** The train's closest two now stay more than 1.3 km apart: 393 m before,
+without perturbations, with the changes made since to avoidance. Those changes include burns at planned times,
+returns at every tick with the drift aligned to whole orbits, and refusal by the other manager. Which change moved it
+was not bisected. The two came closest more than two hours after the passes, while one of them was returning to its
+slot. That is a return, not an escape.
+
+**What is still wrong: escapes that undo each other.** Every escalated conjunction had first been resolved. A later
+plan moved the satellite again and its earlier pass fell back short of the 2 km target:
+- **The main satellite:** it escaped object 001 with a retrograde burn. Forty minutes later it planned against object
+  002 with a prograde burn, which undid the first escape: 001's pass came back to 1,454 m.
+- **The satellite 3.5 km behind:** it was resolved against object 003 (2.2 km planned). It then joined the main
+  satellite's escape from 002, which moved it back to **451 m** from 003.
+
+Each plan looks at one object. A satellite threatened by several objects, its own or those of an escape it joins,
+gets burns that work against each other. The fix this points to is to plan a satellite's escape against all of its
+open threats at once, and to let it join another's escape only if that keeps its own passes resolved. That differs
+from the attempt above that made things worse, which made every object a constraint for every escape.
+
+## One escape for all of a satellite's passes (9 December 2026)
+
+Following the finding above, three changes:
+1. **One escape for all passes.** A plan keeps every open pass of the satellite clear, not only the object it plans
+   for. The Δv is searched for the least miss over all of them. If no escape reaches that, it keeps only the passes
+   already made safe.
+2. **Joining.** A neighbour joins an escape only if its passes already made safe stay clear.
+3. **A compromise.** When only giving up the satellite's other passes clears the object, the plan takes the escape
+   whose *worst* miss is the largest instead, if that is farther than the worst of giving them up. Its status is
+   `compromised`: short of the target, as planned, and counted as not resolved.
+
+Measured on the train, the same case (commit `{C}`; runs
+[train-compromise-20261209-132408](history/train-compromise-20261209-132408/)):
+
+| | Before | One escape for all passes and joining | With the compromise |
+|---|---|---|---|
+| worst pass from an object, no perturbations | 451 m | 451 m | **871 m** |
+| worst pass from an object, J2 and drag | 460 m | 460 m | **874 m** |
+| passes short of 2 km (of 15) | 4 / 4 | 4 / 4 | 5 / 4 |
+| the closest two satellites | 1,358 / 1,387 m | the same | 873 / 898 m |
+
+**What the measurements show.**
+- **Keeping all passes alone changed nothing in this case.** With 3.5 km between satellites and passes minutes
+  apart, no escape within the policy's largest burn kept a satellite's earlier pass clear and cleared the new one.
+  Every such plan fell to the last tier, as before.
+- **The burns behind the worst pass** (the run's events, saved this time): the satellite 3.5 km behind escaped
+  object 003 backwards. Forty minutes later its own plan against object 001 burned it forwards, which undid that
+  escape. It then also joined the main satellite's escape.
+- **The compromise roughly doubles the worst distance anywhere:** from 451 m to 871 m, counting objects and
+  satellites alike. It spreads the shortfall over more passes, and the satellites come closer to each other, but
+  no closer than the worst object pass.
+
+**Ordinary cases unchanged:** six objects spread over the constellation, J2 and drag, resolve exactly as on main
+(all six at 2.2 km;
+[six-objects-check-20261209-132615](history/six-objects-check-20261209-132615/)).
+
+**Still not solved:** five satellites threatened minutes apart cannot all reach 2 km with two hours' warning and
+the policy's burns. What would reach it is longer warning, larger burns, or escapes of the satellites in the plane
+(radial or normal) that move a satellite away from one object without moving it along the orbit into the next.
+
+## Sideways escapes, and longer warning (9 December 2026)
+
+Two of the remaining levers were measured before building anything
+([train-warning-20261209-134242](history/train-warning-20261209-134242/)).
+
+**Sideways escapes cannot reach the target with these thrusters.** These are radial or out-of-plane burns instead of
+burns along the orbit. The largest burn the Safety Validator allows (one hour at 0.05 N on 800 kg, Δv 0.225 m/s)
+moves a satellite by this much, two hours after it starts:
+
+| Burn direction | At two hours | Largest within the two hours |
+|---|---|---|
+| along the orbit (forward, backward) | 3,792 m | 3,792 m |
+| radial (up, down) | 235 m | 603 m |
+| out of the plane (normal) | 35 m | 96 m |
+
+An along-track burn changes the orbit's period, so its distance keeps growing. Sideways burns only make the
+satellite oscillate about its slot. None reaches 2 km, which is why low-thrust collision avoidance is done along
+the track. Sideways escapes were not built.
+
+**Longer warning clears every pass, and shows that the returns are not coordinated.** The same train with 4 and 6
+hours of warning instead of 2:
+
+| Warning | Passes short of 2 km | The closest two satellites |
+|---|---|---|
+| 2 h (above) | 4–5 of 15 | 873–898 m |
+| 4 h, none / J2 and drag | **none** | **46 m / 45 m** |
+| 6 h, none / J2 and drag | **none** | **180 m / 106 m** |
+
+With more warning the satellites ahead escape backwards and those behind escape forwards, towards each other.
+That is safe as long as each returns to its slot after its pass. The returns, however, are not checked against the
+neighbours. (*Corrected below:* the cause given here first, refusals for `conflicting_burn`, was wrong. All 33
+refused return burns were refused as `burn_too_long`, and the 46 m approach came from the escapes, not the returns.)
+
+**What this points to:** the returns need the same care as the escapes. A return should be checked against the
+neighbours, and the returns of satellites that escaped towards each other should be made together.
+
+## Returns, and escapes checked until their drift is stopped (9 December 2026)
+
+The section above, corrected. The refused return burns were refused as **`burn_too_long`**, not `conflicting_burn`.
+All 33 were 4,083 s against the policy's longest, 3,600 s: the satellites had escaped twice in the same direction,
+and the return undid both with one burn. Looking into it found four faults in the returns and one in the escapes
+(commit `51bf725`; runs [train-returns-20261209-172851](history/train-returns-20261209-172851/)):
+
+1. **A refused return burn counted as made.** The return went on to its next phase anyway, so the satellite never
+   stopped drifting when it should. Now a phase moves on only once its burn is accepted. Refused for now, it is
+   tried again; refused for good, that satellite's return ends and is reported (`return_failed`).
+2. **Return burns longer than the longest allowed** are now made in pieces, one after the other.
+3. **Returns per event, not per satellite.** A satellite in several events, as in the train, got a return from
+   each, and each undid all its burns since that event's detection: the same burns twice. Now:
+   - a satellite returns once, after the last of its planned passes;
+   - returns due together are merged (`return_merged_into`).
+4. **The wrong slot.** A satellite's "slot without any maneuver" was its state when an event recorded it. For a
+   satellite that joined an escape later, that state already included its own earlier escape. Now it is its
+   earliest recorded state, and the burns started since are undone. The drift's start is weighted by each burn's
+   direction.
+5. **Escapes checked against neighbours only until half an hour after the pass.** The drift goes on until the
+   return has stopped it, up to the longest burn later at this thrust. An escape carried a satellite past its
+   neighbour's slot, and with correct returns it came back to **5 m** of it. Neighbours are now checked that far,
+   so the neighbour joins instead.
+
+Measured, the train (none / J2 and drag):
+
+| | Passes short of 2 km | The closest two satellites | Largest distance from the slot after the return |
+|---|---|---|---|
+| 2 h warning, before | 4–5 (compromised) | 873 / 898 m | up to 41.5 km |
+| 2 h warning, now | 4–5 (compromised) | 741 / 748 m | 1.4 km |
+| 4 h warning, before | none | 46 m / 45 m | up to 2.6 km |
+| 4 h warning, now | **none** | **3,459 / 3,178 m** | **440 m** |
+
+**With four hours of warning the train is now resolved.** Every pass clears 2 km, no two satellites come within
+3 km, and every satellite returns to within 440 m of its slot. With two hours, the shortfall is the physical limit
+measured above. Ordinary cases are unchanged: six spread objects under J2 and drag, six resolved at 2.2 km, as on
+main. One cost: planning checks neighbours over a longer stretch. The train's 4-hour run under J2 and drag took 455
+s of wall time instead of about 100 s.
+
 ## When the other manager refuses (8 December 2026)
 
 Until now a satellite in the way of an escape always joined it. Run parameter `neighbour_join`: `agree` (default, as

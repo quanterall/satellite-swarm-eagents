@@ -169,6 +169,12 @@ evening), console log and metrics. Runs that ended without a report are listed i
 | 2026-12-09 | 12:37:55 | pqcf-reference | ee6c820 | [yes](pqcf-reference-20261209-123755/) |  | `{}` |
 | 2026-12-09 | 12:47:08 | collision-eagent | ee6c820 | [yes](collision-eagent-20261209-124708/) |  | `{}` |
 | 2026-12-09 | 12:52:38 | pqcf-reference | 39fde0a | [yes](pqcf-reference-20261209-125238/) |  | `{}` |
+| 2026-12-09 | 13:07:42 | train-when | 54ed7bf | [no](train-when-20261209-130742/) |  | `{}` |
+| 2026-12-09 | 13:24:08 | train-compromise | 4082d93 | [no](train-compromise-20261209-132408/) |  | `{}` |
+| 2026-12-09 | 13:26:15 | six-objects-check | 082af2e | [no](six-objects-check-20261209-132615/) |  | `{}` |
+| 2026-12-09 | 13:42:42 | train-warning | 30a6203 | [no](train-warning-20261209-134242/) |  | `{}` |
+| 2026-12-09 | 17:28:51 | train-returns | 51bf725 | [no](train-returns-20261209-172851/) |  | `{}` |
+| 2026-12-09 | 19:47:27 | pqcf-reference | f5a9886 | [yes](pqcf-reference-20261209-194727/) |  | `{}` |
 
 - `+` after the commit: the run was made with uncommitted changes in the working tree.
 - `≤` before the commit: a run from before the manifest existed; the commit is the latest one before the run
