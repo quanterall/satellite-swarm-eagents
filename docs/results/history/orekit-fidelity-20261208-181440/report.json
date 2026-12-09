@@ -1,0 +1,42 @@
+{
+ "reference": "Orekit 13.1.10: EIGEN-6S 70x70 (ITRF, IERS 2010), Sun and Moon (DE-440), SRP Cr 1.5, drag in the engine's table or NRLMSISE-00 (CSSI); epoch 2025-06-01 UTC; 1e-4 m",
+ "duration_s": 86400,
+ "rows": [
+  {
+   "case": "leo-400",
+   "alt_km": 400,
+   "effect_field_m": 17409.84927018673,
+   "effect_sun_moon_m": 84.49458088748322,
+   "effect_srp_m": 4.425136301064468,
+   "effect_drag_table_m": 15430.858431635144,
+   "effect_msis_instead_m": 954.3768257063003,
+   "engine_j2_vs_orekit_j2_m": 0.07265811386097118,
+   "engine_vs_orekit_full_table_m": 17366.07665384914,
+   "engine_vs_orekit_full_msis_m": 18318.473033658276
+  },
+  {
+   "case": "leo-550",
+   "alt_km": 550,
+   "effect_field_m": 16668.24079562618,
+   "effect_sun_moon_m": 89.09842183437163,
+   "effect_srp_m": 31.180738583097423,
+   "effect_drag_table_m": 1257.3926967414461,
+   "effect_msis_instead_m": 465.89066901753955,
+   "engine_j2_vs_orekit_j2_m": 0.05796465341314549,
+   "engine_vs_orekit_full_table_m": 16553.609602767578,
+   "engine_vs_orekit_full_msis_m": 17018.922299203565
+  },
+  {
+   "case": "leo-800",
+   "alt_km": 800,
+   "effect_field_m": 15245.732216198936,
+   "effect_sun_moon_m": 90.2413224349195,
+   "effect_srp_m": 2.990902536410882,
+   "effect_drag_table_m": 43.1668437196582,
+   "effect_msis_instead_m": 42.17210474910248,
+   "engine_j2_vs_orekit_j2_m": 0.04312560186907218,
+   "engine_vs_orekit_full_table_m": 15153.780235928969,
+   "engine_vs_orekit_full_msis_m": 15195.833294556429
+  }
+ ]
+}

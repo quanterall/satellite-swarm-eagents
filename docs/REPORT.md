@@ -1,6 +1,6 @@
 # satellite-swarm-eagents: technical report
 
-Version 0.6.0, 8 December 2026. Quanterall. Apache-2.0.
+Version 0.7.0, 9 December 2026. Quanterall. Apache-2.0.
 
 Every figure here comes from a run archived with its configuration, raw report and console log
 ([results/history](results/history/HISTORY.md)), or from a test in the repository. The detailed write-ups are in
@@ -39,6 +39,8 @@ the operations on top (collision avoidance, formations). A scale is claimed only
 [STATUS.md](STATUS.md) tracks every requirement as implemented, partial or not yet.
 
 ## 2. The system
+
+The engine is eSE, the eagent Swarm Engine (`apps/swarm`, with its interface `apps/swarm_api`).
 
 - **The satellite's owner** (`sat_owner`): one process per satellite, holding its state and version, telemetry and
   alerts. It accepts a command only at the current state version, before its deadline and from its current manager's
@@ -92,6 +94,15 @@ the operations on top (collision avoidance, formations). A scale is claimed only
 | Phase 0 acceptance, 1,000 satellites | all eight tests pass; the scenario run twice ends bit-identical | [phase0-acceptance](results/phase0-acceptance.md) |
 | Phase 1 exit gate, 10,000 satellites | 30 minutes of wall time (36 simulated days), 1,037 owner and 259 manager kills, nothing quarantined, memory +7.9%, step p99 stable | [phase1-stability](results/phase1-stability.md) |
 
+In Starlink's shape (nine shells from the public catalogue of 8 December 2026, 10,495 satellites, the constellation
+scenario) eSE held 600x and reached about 2,400x at most, as in its own layout
+([starlink-scale](results/starlink-scale.md)). Screening the real Starlink orbits against the other catalogued objects
+for a day, at SpaceX's own threshold, eSE's rule would maneuver each Starlink satellite about 25 times a year with an
+assumed covariance (3 to 106 across the assumptions), against the 36–46 SpaceX reports; 97% for active satellites, as
+in SpaceX's report ([starlink-avoidance](results/starlink-avoidance.md)). Against SpaceX-quality trajectories of 300 real
+Starlink satellites, eSE's physics with J2 and drag predicts a position to about 50 m after an hour and 3.5 km after
+twelve (median; [starlink-orbits](results/starlink-orbits.md)).
+
 The command latencies first published for the light owner were withdrawn: they measured commands that did nothing
 (section 6). 1,000,000 satellites *with physics* froze host A once and wait for a dedicated host.
 
@@ -125,6 +136,24 @@ Checked against PQCF over a simulated day, the engine stepping 30 s as the satel
 | J2 and drag across the density table's bands (380–620 km) | 11.9 cm | 25 cm |
 | J2 and drag within one band, 30 / 300 s steps | 6.9 cm | 25 cm |
 | a 600 s burn under J2, then a day | 8 µm after the burn, 8 mm after a day | 5 cm |
+
+A second, external reference, Orekit 13.1.10 set to the same force models, gives the same picture: two-body within
+57 µm, J2 within 10.79 cm, J2 and drag 6.88 cm, a burn 8.4 mm and a formation's relative motion 0.05 mm after a
+day. Case by case the engine's distance from Orekit and from
+PQCF differ by at most 34 µm: the two independent references agree with each other far more closely than with the
+engine ([verification-orekit](results/verification-orekit.md)). A third, Basilisk 2.12.2, run finely enough (a 1 s
+task step), converges on the same: about 50 µm, 10.79 cm and 6.5 cm, a formation within 0.1 mm
+([verification-basilisk](results/verification-basilisk.md)).
+
+The engine integrates its model accurately; the model itself is simplified. Against Orekit's full force model (a 70x70
+gravity field in the Earth-fixed frame, the Sun and Moon, radiation pressure, NRLMSISE-00 with recorded space weather)
+a satellite in low orbit is 15–18 km away after a day. Most of that comes from the gravity field beyond J2 (degrees 3–4
+alone about 10 km, nearly all of it the terms that depend on longitude: J3 and J4 are half a kilometre), then J2's
+axis (the J2000 one, not the Earth's real pole: about 1 km) and the atmosphere (about 1 km at 400 km); the Sun, Moon
+and radiation pressure are tens of metres. The engine now offers J2–J4 about the pole of date (`zonal`, within about
+50 m of Orekit's own zonal model after a day); it closes 0.6–1.5 km of the gap. The rest needs the Earth's rotation
+in the engine ([fidelity-orekit](results/fidelity-orekit.md)). Further comparisons with other systems are planned
+([bench/external_comparison](../bench/external_comparison/README.md)).
 
 ### 4.4 Collision avoidance (Phase 3)
 
@@ -173,8 +202,8 @@ The managers can plan from measured states (synthetic dgnss-like and gnss-like e
 satellites). Each member's relative orbit is fitted with the simulation's own physics, by QR least squares, with a
 covariance. Under J2 and drag in repeatable runs the formations stay near 30 m with either kind of error (worst
 30–34 m). The covariance is honest against white noise (NEES 2.67, 3 expected) and somewhat optimistic against the
-engine's time-correlated errors (NEES 3.6–4.0) ([phase6-navigation](results/phase6-navigation.md)). An uncommanded
-burn is detected poorly.
+engine's time-correlated errors (NEES 3.6–4.0) ([phase6-navigation](results/phase6-navigation.md)). A thruster
+misfire under gnss is recovered from as with exact states (peak 684 m in both, under 30 m again 5.6 h later).
 
 ### 4.7 Scale of the operations
 

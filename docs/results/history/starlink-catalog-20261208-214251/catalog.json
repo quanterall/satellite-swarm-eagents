@@ -1,0 +1,29 @@
+{
+ "t0": "2026-12-08T16:00:00+00:00",
+ "objects_in_files": 19604,
+ "kept": 15250,
+ "starlink": 11148,
+ "other": 4102,
+ "skipped": {
+  "altitude": 4354,
+  "sgp4_error": 0
+ },
+ "windows": [
+  {
+   "window": 0,
+   "start": "2026-12-08T16:00:00+00:00",
+   "bodies": 15250,
+   "sgp4_errors": 0
+  }
+ ],
+ "hours": 6.0,
+ "element_age_days_median": 0.29806299666666664,
+ "element_age_days_p90": 0.6986932866666667,
+ "sources": [
+  "active.json",
+  "cosmos-1408-debris.json",
+  "cosmos-2251-debris.json",
+  "fengyun-1c-debris.json",
+  "iridium-33-debris.json"
+ ]
+}

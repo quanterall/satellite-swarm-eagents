@@ -211,3 +211,20 @@ transfer_moves_a_satellite() ->
         sat_owner:command(swarm:whereis(Sat), #{command_id => <<"x">>, idempotency_key => <<"x">>, type => set_goal,
                                                 source_id => From, source_epoch => 99,
                                                 deadline_sim_ns => 3600 * 1_000_000_000, payload => #{}}).
+
+%% a named layout with shells of their own sizes: Starlink's groups, scaled to the target,
+%% provisioned with each shell's count
+starlink_layout_test() ->
+    L = swarm_provision:layout(<<"starlink-2026-12-08">>, 10495),
+    ?assertEqual(10495, lists:sum([C || {_, _, _, C} <- L])),
+    ?assertEqual(3472, hd([C || {<<"L53A">>, _, _, C} <- L])),
+    S = swarm_provision:layout(<<"starlink-2026-12-08">>, 300),
+    ?assertEqual(300, lists:sum([C || {_, _, _, C} <- S])),
+    {ok, _} = application:ensure_all_started(swarm),
+    try
+        {ok, #{satellites := 300, shells := 9}} = swarm_provision:run(#{target => 300, shells => S, planes_per_shell => 4}),
+        %% a satellite of the 97.5-degree shell is on that inclination
+        #{pos_m := R, vel_mps := V} = sat_owner:physics_state(swarm:whereis(<<"sat-L97-00-00000">>)),
+        {Hx, Hy, Hz} = swarm_orbit:cross(R, V),
+        ?assert(abs(math:acos(Hz / math:sqrt(Hx * Hx + Hy * Hy + Hz * Hz)) * 180 / math:pi() - 97.5) < 1.0e-6)
+    after application:stop(swarm) end.

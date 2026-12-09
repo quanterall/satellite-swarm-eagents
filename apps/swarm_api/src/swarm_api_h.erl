@@ -51,7 +51,9 @@ authorized(Req) ->
 %% -- routes ------------------------------------------------------------------------
 
 route(<<"GET">>, [<<"health">>], R) ->
-    {200, #{engine => <<"satellite-swarm-eagents">>, build => build(), status => ok, nodes => 1}, R};
+    %% engine: the project's identifier, as before; name: the engine's name
+    {200, #{engine => <<"satellite-swarm-eagents">>, name => <<"eagent Swarm Engine (eSE)">>, build => build(),
+            status => ok, nodes => 1}, R};
 route(<<"GET">>, [<<"scenarios">>], R) ->
     {200, #{scenarios => swarm_runs:scenarios()}, R};
 route(<<"GET">>, [<<"runs">>], R) ->

@@ -1,0 +1,28 @@
+{
+ "written_utc": "2026-12-08T16:14:41+00:00",
+ "host": "host-a",
+ "cpu_models": [
+  "Cortex-X925",
+  "Cortex-A725"
+ ],
+ "cpus": 20,
+ "ram_gib": 119.6,
+ "ram_available_gib_at_start": 18.9,
+ "load_average_at_start": [
+  7.337890625,
+  8.37548828125,
+  9.09912109375
+ ],
+ "os": "Ubuntu 24.04.4 LTS",
+ "kernel": "6.17.0-1021-nvidia",
+ "arch": "aarch64",
+ "erlang_otp": "27",
+ "commit": "612c734a2a1dd0f897b9251ca2ce43bca5381858",
+ "uncommitted_paths": [],
+ "uncommitted_changes": false,
+ "guard": {
+  "mem_max_gb": 4.0,
+  "reserve_gb": 4.0
+ },
+ "shared_host_note": "host A also serves the federation's models during these runs"
+}

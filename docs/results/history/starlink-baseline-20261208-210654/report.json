@@ -1,0 +1,118 @@
+{
+ "source": "CelesTrak GP, group starlink (SGP4 mean elements)",
+ "objects": 11169,
+ "epochs": [
+  "2026-11-19T14:27:04.000896",
+  "2026-12-08T14:00:03.000384"
+ ],
+ "in_shells": 10495,
+ "outside_shells": 674,
+ "altitude_km_range": [
+  152.18301970452816,
+  574.5543815339664
+ ],
+ "shells": [
+  {
+   "inclination_deg": 43.0,
+   "altitude_km": 350,
+   "satellites": 328,
+   "mean_eccentricity": 0.00020970713414634147
+  },
+  {
+   "inclination_deg": 43.0,
+   "altitude_km": 480,
+   "satellites": 3147,
+   "mean_eccentricity": 0.0001286981347314903
+  },
+  {
+   "inclination_deg": 53.0,
+   "altitude_km": 350,
+   "satellites": 53,
+   "mean_eccentricity": 0.0002928009433962264
+  },
+  {
+   "inclination_deg": 53.0,
+   "altitude_km": 360,
+   "satellites": 353,
+   "mean_eccentricity": 0.00014936342776203967
+  },
+  {
+   "inclination_deg": 53.0,
+   "altitude_km": 370,
+   "satellites": 68,
+   "mean_eccentricity": 0.0002201604411764706
+  },
+  {
+   "inclination_deg": 53.0,
+   "altitude_km": 380,
+   "satellites": 62,
+   "mean_eccentricity": 0.00019396548387096772
+  },
+  {
+   "inclination_deg": 53.0,
+   "altitude_km": 390,
+   "satellites": 70,
+   "mean_eccentricity": 0.00017675928571428572
+  },
+  {
+   "inclination_deg": 53.0,
+   "altitude_km": 400,
+   "satellites": 118,
+   "mean_eccentricity": 0.00017741949152542372
+  },
+  {
+   "inclination_deg": 53.0,
+   "altitude_km": 410,
+   "satellites": 105,
+   "mean_eccentricity": 0.00014911761904761906
+  },
+  {
+   "inclination_deg": 53.0,
+   "altitude_km": 420,
+   "satellites": 92,
+   "mean_eccentricity": 0.00015851565217391304
+  },
+  {
+   "inclination_deg": 53.0,
+   "altitude_km": 430,
+   "satellites": 68,
+   "mean_eccentricity": 0.0001702119117647059
+  },
+  {
+   "inclination_deg": 53.0,
+   "altitude_km": 460,
+   "satellites": 3472,
+   "mean_eccentricity": 0.00014482104550691245
+  },
+  {
+   "inclination_deg": 53.0,
+   "altitude_km": 470,
+   "satellites": 288,
+   "mean_eccentricity": 0.00014552989583333333
+  },
+  {
+   "inclination_deg": 70.0,
+   "altitude_km": 360,
+   "satellites": 54,
+   "mean_eccentricity": 0.00030903407407407405
+  },
+  {
+   "inclination_deg": 70.0,
+   "altitude_km": 470,
+   "satellites": 655,
+   "mean_eccentricity": 0.00030490613740458014
+  },
+  {
+   "inclination_deg": 70.0,
+   "altitude_km": 480,
+   "satellites": 129,
+   "mean_eccentricity": 0.000305827984496124
+  },
+  {
+   "inclination_deg": 97.5,
+   "altitude_km": 470,
+   "satellites": 1433,
+   "mean_eccentricity": 0.0001788499092812282
+  }
+ ]
+}

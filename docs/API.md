@@ -1,4 +1,4 @@
-# The engine's HTTP interface
+# The interface of eSE, the eagent Swarm Engine
 
 `apps/swarm_api`: the interface a visualisation client reads (written to its contract, v0.1, as reviewed on
 6 December 2026). HTTP/1.1 and JSON; every answer carries `schema_version` (1). A value the
@@ -20,7 +20,7 @@ or ground system.
 
 | Method and path | What |
 |---|---|
-| `GET /health` | engine, build, status |
+| `GET /health` | `engine` (the project's identifier, `satellite-swarm-eagents`), `name` (`eagent Swarm Engine (eSE)`), build, status |
 | `GET /scenarios` | the scenarios and their parameters with defaults and limits |
 | `GET /runs` | this host's runs, newest first (the last 20 in memory; an older one is still read from the files by its id), each with `stored`, `perturbations` and `navigation` |
 | `POST /runs` | start one: `{"scenario_id", "params", "seed"}`. One run at a time: `409 run_active`; `owners: eagent` above 10,000 satellites: `400` |
@@ -180,9 +180,10 @@ an escape allows: in the plan `refused_by`, `new_conjunctions`, `new_conjunction
 
 ### Perturbations (`perturbations`, every scenario)
 
-`none` (default: two-body motion, as before), `j2` (the Earth's flattening, the full force) or `j2_drag` (and
+`none` (default: two-body motion, as before), `j2` (the Earth's flattening, the full force, about the J2000 axis),
+`zonal` (J2, J3 and J4 about the Earth's pole of the run's epoch), and `j2_drag`, `zonal_drag` (the same with
 atmospheric drag; each satellite's ballistic coefficient within ±10%). The run's `versions.physics_model` names the
-model and `perturbations`; with perturbations its `model_version` is 4. Details and measurements:
+model and `perturbations`; its `model_version` is 4 with `j2`, 5 with `zonal`. Details and measurements:
 [results/phase5-perturbations.md](results/phase5-perturbations.md).
 
 ### Repeatable runs (`repeatable`, every scenario)

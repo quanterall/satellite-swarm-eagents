@@ -805,7 +805,8 @@ slot(Now, #{id := Fid, slot0 := {R, V}, t0 := T0}) ->
 
 coast({R, V}, Dt) ->
     {ok, R1, V1, _} = swarm_orbit:propagate(R, V, Dt),
-    Mode = case swarm_perturb:enabled() of none -> none; _ -> j2 end,
+    %% the slot follows the gravity alone (no drag)
+    Mode = case swarm_perturb:enabled() of none -> none; M when M =:= zonal; M =:= zonal_drag -> zonal; _ -> j2 end,
     swarm_perturb:perturb(Mode, null, {R, V}, {R1, V1}, Dt).
 
 %% the reference's along-track distance from its slot (+ ahead)

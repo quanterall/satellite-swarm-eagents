@@ -103,3 +103,42 @@ drag_step_independent_test() ->
     {A, _} = Fly(30.0),
     {B, _} = Fly(300.0),
     ?assert(swarm_orbit:norm(swarm_orbit:sub(A, B)) < 1.0).
+
+%% -- J2-J4 about the pole of date --------------------------------------------------------
+
+%% degree 2 about the Z axis is the J2 force exactly
+zonal_degree2_is_j2_test() ->
+    [begin
+         A = swarm_perturb:zonal_accel(R, {0.0, 0.0, 1.0}, [2]),
+         B = swarm_perturb_j2(R),
+         ?assert(swarm_orbit:norm(swarm_orbit:sub(A, B)) =< 1.0e-12 * swarm_orbit:norm(B))
+     end || R <- [{7.0e6, 0.0, 0.0}, {4.0e6, 3.0e6, 5.0e6}, {-2.0e6, 1.0e6, -6.5e6}]].
+
+swarm_perturb_j2({X, Y, Z} = R) ->
+    R2 = swarm_orbit:dot(R, R), Rn = math:sqrt(R2), Re = swarm_orbit:earth_radius(),
+    K = -swarm_orbit:mu() / (R2 * Rn) * 1.5 * swarm_perturb:j2() * Re * Re / R2,
+    Z2 = Z * Z / R2,
+    {K * X * (1 - 5 * Z2), K * Y * (1 - 5 * Z2), K * Z * (3 - 5 * Z2)}.
+
+%% the pole is the J2000 axis at J2000, and 0.141 degrees from it 25.4 years later (about
+%% 20" a year; the 50" a year of precession is the equinox's, along the ecliptic)
+pole_of_date_test() ->
+    {X0, Y0, Z0} = swarm_perturb:pole_of(0.0),
+    ?assert(abs(X0) < 1.0e-15 andalso abs(Y0) < 1.0e-15 andalso abs(Z0 - 1.0) < 1.0e-15),
+    {_, _, Z} = swarm_perturb:pole_of(25.4 * 365.25 * 86400),
+    Deg = math:acos(Z) * 180 / math:pi(),
+    ?assert(Deg > 0.135 andalso Deg < 0.147).
+
+%% the zonal force keeps the energy of its own potential (about a tilted pole, a day at
+%% 600 km): the acceleration and the potential agree
+zonal_energy_kept_test() ->
+    K = swarm_perturb:pole_of(25.4 * 365.25 * 86400),
+    persistent_term:put({swarm_perturb, pole}, K),
+    {R, V} = swarm_orbit:circular(600000.0, 0.9, 0.3, 1.0),
+    E = fun({Ra, Va}) -> swarm_orbit:dot(Va, Va) / 2 - swarm_orbit:mu() / swarm_orbit:norm(Ra) - swarm_perturb:zonal_potential(Ra, K) end,
+    S1 = lists:foldl(fun(_, {R0, V0}) ->
+                         {ok, R1, V1, _} = swarm_orbit:propagate(R0, V0, 30.0),
+                         swarm_perturb:perturb(zonal, null, {R0, V0}, {R1, V1}, 30.0)
+                     end, {R, V}, lists:seq(1, 2880)),
+    persistent_term:erase({swarm_perturb, pole}),
+    ?assert(abs((E(S1) - E({R, V})) / E({R, V})) < 1.0e-9).

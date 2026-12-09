@@ -1,0 +1,61 @@
+{
+ "windows": [
+  {
+   "starlink": 11148,
+   "conjunctions": 2617,
+   "window": 0,
+   "candidates": 3962,
+   "bodies": 15250,
+   "screen_ms": 173441
+  }
+ ],
+ "conjunctions_under_1km": 102,
+ "conjunctions_under_5km": 2617,
+ "days": 0.25,
+ "maneuvers_at_3e7": {
+  "high": {
+   "count": 837,
+   "per_starlink_per_year": 109.6178686759957
+  },
+  "low": {
+   "count": 23,
+   "per_starlink_per_year": 3.0121994976677433
+  },
+  "mid": {
+   "count": 208,
+   "per_starlink_per_year": 27.240760674560455
+  }
+ },
+ "per_starlink_per_year_under_1km": 13.358449946178688,
+ "per_starlink_per_year_under_5km": 342.73591675636885,
+ "starlink": 11148,
+ "catalog": {
+  "t0": "2026-12-08T16:00:00+00:00",
+  "objects_in_files": 19604,
+  "kept": 15250,
+  "starlink": 11148,
+  "other": 4102,
+  "skipped": {
+   "altitude": 4354,
+   "sgp4_error": 0
+  },
+  "windows": [
+   {
+    "window": 0,
+    "start": "2026-12-08T16:00:00+00:00",
+    "bodies": 15250,
+    "sgp4_errors": 0
+   }
+  ],
+  "hours": 6.0,
+  "element_age_days_median": 0.29806299666666664,
+  "element_age_days_p90": 0.6986932866666667,
+  "sources": [
+   "active.json",
+   "cosmos-1408-debris.json",
+   "cosmos-2251-debris.json",
+   "fengyun-1c-debris.json",
+   "iridium-33-debris.json"
+  ]
+ }
+}

@@ -42,8 +42,24 @@ count was varied instead.)
 | gnss, five formations | 0.655 m | 0.716 m | 3.64 | 8.9% |
 | gnss, eight formations | 0.663 m | 0.713 m | 3.67 | 8.5% |
 
-  The covariance is used for nothing yet. Not yet: measurement delays, and the detection of an uncommanded burn
-  (a misfire can be partly absorbed into the fitted orbit).
+  The covariance is used for nothing yet. Not yet: measurement delays.
+
+**A misfire under gnss, measured again** (three formations of ten, the first's member misfiring at 6 h, 2.5 cm/s; J2
+and drag, 25 h, repeatable):
+
+| | Exact states | gnss-like navigation |
+|---|---|---|
+| the misfired formation's peak | 683.7 m at 6.2 h | 683.7 m at 6.2 h |
+| back under 30 m | 11.5 h | 11.8 h |
+| at the end | 21.2 m | 21.1 m |
+| fits used / rejected | — | 403 / 2 |
+
+The weak point listed below ("an uncommanded burn is not detected well": 689 m against 363 m with exact states)
+does not hold any more: with gnss the manager recovers as it does with exact states. The fit's residual test rejects
+the fits that straddle the misfire (2 of 405), and the manager plans from the readings until the window has moved past
+it. The peak is the controller's recovery from the kick itself, the same with perfect knowledge. A dedicated
+detector was designed (a fit over the window's recent third against the whole window's, compared through their
+covariances) and not built: on this evidence it would not change the outcome.
 
 ## Correction (7 December 2026): measured again with the real J2
 

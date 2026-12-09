@@ -219,7 +219,7 @@ call(M, Req) ->
     {Code, json:decode(B)}.
 
 run_lifecycle() ->
-    {200, #{<<"engine">> := <<"satellite-swarm-eagents">>, <<"schema_version">> := 1}} = http_get("/health"),
+    {200, #{<<"engine">> := <<"satellite-swarm-eagents">>, <<"name">> := <<"eagent Swarm Engine (eSE)">>, <<"schema_version">> := 1}} = http_get("/health"),
     {400, #{<<"error">> := _}} = post("/runs", #{<<"params">> => #{<<"population">> => 5}}),
     {201, #{<<"run_id">> := Id, <<"state">> := <<"created">>}} =
         post("/runs", #{<<"params">> => #{<<"population">> => 120, <<"rate">> => 60, <<"planes_per_shell">> => 2}}),

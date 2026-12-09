@@ -127,6 +127,30 @@ evening), console log and metrics. Runs that ended without a report are listed i
 | 2026-12-08 | 14:37:14 | pqcf-reference | 388a02e | [yes](pqcf-reference-20261208-143714/) |  | `{}` |
 | 2026-12-08 | 14:55:53 | pqcf-reference | 50e8718+ | [yes](pqcf-reference-20261208-145553/) |  | `{}` |
 | 2026-12-08 | 15:08:13 | pqcf-reference | ac5ae78 | [yes](pqcf-reference-20261208-150813/) |  | `{}` |
+| 2026-12-08 | 17:54:26 | orekit-comparison | f5c82f2 | [yes](orekit-comparison-20261208-175426/) |  | `{}` |
+| 2026-12-08 | 17:55:04 | orekit-comparison | 7fddfe1 | [yes](orekit-comparison-20261208-175504/) |  | `{}` |
+| 2026-12-08 | 18:11:48 | orekit-comparison | 4de3cc0 | [yes](orekit-comparison-20261208-181148/) |  | `{}` |
+| 2026-12-08 | 18:14:40 | orekit-fidelity | 612c734 | [yes](orekit-fidelity-20261208-181440/) |  | `{}` |
+| 2026-12-08 | 18:15:24 | orekit-fidelity | d676914 | [yes](orekit-fidelity-20261208-181524/) |  | `{}` |
+| 2026-12-08 | 18:16:01 | orekit-fidelity | 5647c65 | [yes](orekit-fidelity-20261208-181601/) |  | `{}` |
+| 2026-12-08 | 18:33:41 | pqcf-reference | 48e7448 | [yes](pqcf-reference-20261208-183341/) |  | `{}` |
+| 2026-12-08 | 18:43:06 | orekit-fidelity | 7cb11a2 | [yes](orekit-fidelity-20261208-184306/) |  | `{}` |
+| 2026-12-08 | 18:43:41 | orekit-fidelity | 719cd94 | [yes](orekit-fidelity-20261208-184341/) |  | `{}` |
+| 2026-12-08 | 21:02:04 | basilisk-comparison | 09e2468 | [yes](basilisk-comparison-20261208-210204/) |  | `{}` |
+| 2026-12-08 | 21:02:25 | basilisk-comparison | 7c028f9 | [yes](basilisk-comparison-20261208-210225/) |  | `{}` |
+| 2026-12-08 | 21:02:45 | basilisk-comparison | 43a240f | [yes](basilisk-comparison-20261208-210245/) |  | `{}` |
+| 2026-12-08 | 21:06:04 | starlink-baseline | 243f260 | [no](starlink-baseline-20261208-210604/) |  | `{}` |
+| 2026-12-08 | 21:06:12 | starlink-baseline | 243f260 | [no](starlink-baseline-20261208-210612/) |  | `{}` |
+| 2026-12-08 | 21:06:32 | starlink-baseline | abfac7c | [yes](starlink-baseline-20261208-210632/) |  | `{}` |
+| 2026-12-08 | 21:06:54 | starlink-baseline | 87bba53 | [yes](starlink-baseline-20261208-210654/) |  | `{}` |
+| 2026-12-08 | 21:19:33 | starlink-scale | 691f34e | [yes](starlink-scale-20261208-211933/) |  | `{}` |
+| 2026-12-08 | 21:25:53 | starlink-scale | 834ad24 | [yes](starlink-scale-20261208-212553/) |  | `{}` |
+| 2026-12-08 | 21:42:51 | starlink-catalog | fa41c90 | [yes](starlink-catalog-20261208-214251/) |  | `{}` |
+| 2026-12-08 | 21:46:10 | starlink-catalog | 5c461f6 | [yes](starlink-catalog-20261208-214610/) |  | `{}` |
+| 2026-12-09 | 02:01:52 | starlink-supgp | 91358f3 | [yes](starlink-supgp-20261209-020152/) |  | `{}` |
+| 2026-12-09 | 02:02:21 | starlink-supgp | 9771487 | [yes](starlink-supgp-20261209-020221/) |  | `{}` |
+| 2026-12-09 | 02:02:36 | starlink-catalog | a8080c4 | [yes](starlink-catalog-20261209-020236/) |  | `{}` |
+| 2026-12-09 | 03:44:42 | pqcf-reference | 92cb677 | [yes](pqcf-reference-20261209-034442/) |  | `{}` |
 
 - `+` after the commit: the run was made with uncommitted changes in the working tree.
 - `≤` before the commit: a run from before the manifest existed; the commit is the latest one before the run

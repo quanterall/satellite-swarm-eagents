@@ -1,0 +1,269 @@
+{
+ "reference": "Basilisk 2.12.2, RKF78, relative 1e-12, absolute 1e-6",
+ "duration_s": 86400,
+ "engine_step_s": 30,
+ "summary": {
+  "two_body": {
+   "cases": 12,
+   "worst_position_m": 0.008892532088892794,
+   "worst_velocity_mps": 1.0063947439954317e-05,
+   "worst_case": "two_body-400-2.60"
+  },
+  "j2": {
+   "cases": 12,
+   "worst_position_m": 0.11683320587270177,
+   "worst_velocity_mps": 0.00013344970367882737,
+   "worst_case": "j2-400-1.57"
+  },
+  "j2_drag": {
+   "cases": 1,
+   "worst_position_m": 0.17463733811775006,
+   "worst_velocity_mps": 0.0002492811228918828,
+   "worst_case": "j2_drag-470-0.90"
+  },
+  "form_ref": {
+   "cases": 1,
+   "worst_position_m": 0.06510208649432726,
+   "worst_velocity_mps": 6.856947752442053e-05,
+   "worst_case": "form_ref-600-0.90"
+  },
+  "form_member": {
+   "cases": 1,
+   "worst_position_m": 0.0650575575881799,
+   "worst_velocity_mps": 6.852202837085974e-05,
+   "worst_case": "form_member-600-0.90"
+  },
+  "formation_relative": {
+   "cases": 1,
+   "worst_position_m": 4.55175312e-05,
+   "worst_velocity_mps": null,
+   "worst_case": "formation-600-0.90"
+  }
+ },
+ "rows": [
+  {
+   "case": "two_body-400-0.00",
+   "model": "two_body",
+   "alt_km": 400,
+   "inc_rad": 0.0,
+   "position_m": 0.008890659750719877,
+   "velocity_mps": 1.006292919091898e-05
+  },
+  {
+   "case": "two_body-400-0.90",
+   "model": "two_body",
+   "alt_km": 400,
+   "inc_rad": 0.9,
+   "position_m": 0.008878672676471432,
+   "velocity_mps": 1.0051205100328288e-05
+  },
+  {
+   "case": "two_body-400-1.57",
+   "model": "two_body",
+   "alt_km": 400,
+   "inc_rad": 1.57,
+   "position_m": 0.008876616879345885,
+   "velocity_mps": 1.004799595632558e-05
+  },
+  {
+   "case": "two_body-400-2.60",
+   "model": "two_body",
+   "alt_km": 400,
+   "inc_rad": 2.6,
+   "position_m": 0.008892532088892794,
+   "velocity_mps": 1.0063947439954317e-05
+  },
+  {
+   "case": "two_body-600-0.00",
+   "model": "two_body",
+   "alt_km": 600,
+   "inc_rad": 0.0,
+   "position_m": 0.006170562027413525,
+   "velocity_mps": 6.683585385001014e-06
+  },
+  {
+   "case": "two_body-600-0.90",
+   "model": "two_body",
+   "alt_km": 600,
+   "inc_rad": 0.9,
+   "position_m": 0.006176710470849896,
+   "velocity_mps": 6.689376124275095e-06
+  },
+  {
+   "case": "two_body-600-1.57",
+   "model": "two_body",
+   "alt_km": 600,
+   "inc_rad": 1.57,
+   "position_m": 0.006173476355130969,
+   "velocity_mps": 6.687161692058328e-06
+  },
+  {
+   "case": "two_body-600-2.60",
+   "model": "two_body",
+   "alt_km": 600,
+   "inc_rad": 2.6,
+   "position_m": 0.006157185734653013,
+   "velocity_mps": 6.668305791590612e-06
+  },
+  {
+   "case": "two_body-1200-0.00",
+   "model": "two_body",
+   "alt_km": 1200,
+   "inc_rad": 0.0,
+   "position_m": 0.0022558469176768656,
+   "velocity_mps": 2.1583884292226166e-06
+  },
+  {
+   "case": "two_body-1200-0.90",
+   "model": "two_body",
+   "alt_km": 1200,
+   "inc_rad": 0.9,
+   "position_m": 0.0022260486041551014,
+   "velocity_mps": 2.130059603719652e-06
+  },
+  {
+   "case": "two_body-1200-1.57",
+   "model": "two_body",
+   "alt_km": 1200,
+   "inc_rad": 1.57,
+   "position_m": 0.0022252941552349586,
+   "velocity_mps": 2.1288262094735066e-06
+  },
+  {
+   "case": "two_body-1200-2.60",
+   "model": "two_body",
+   "alt_km": 1200,
+   "inc_rad": 2.6,
+   "position_m": 0.0022591265356866415,
+   "velocity_mps": 2.162260553740221e-06
+  },
+  {
+   "case": "j2-400-0.00",
+   "model": "j2",
+   "alt_km": 400,
+   "inc_rad": 0.0,
+   "position_m": 0.008319228975096656,
+   "velocity_mps": 9.420439686970268e-06
+  },
+  {
+   "case": "j2-400-0.90",
+   "model": "j2",
+   "alt_km": 400,
+   "inc_rad": 0.9,
+   "position_m": 0.08125699560772327,
+   "velocity_mps": 9.303039099374619e-05
+  },
+  {
+   "case": "j2-400-1.57",
+   "model": "j2",
+   "alt_km": 400,
+   "inc_rad": 1.57,
+   "position_m": 0.11683320587270177,
+   "velocity_mps": 0.00013344970367882737
+  },
+  {
+   "case": "j2-400-2.60",
+   "model": "j2",
+   "alt_km": 400,
+   "inc_rad": 2.6,
+   "position_m": 0.0424359863276533,
+   "velocity_mps": 4.858628218922023e-05
+  },
+  {
+   "case": "j2-600-0.00",
+   "model": "j2",
+   "alt_km": 600,
+   "inc_rad": 0.0,
+   "position_m": 0.0057373947806175765,
+   "velocity_mps": 6.205836205399752e-06
+  },
+  {
+   "case": "j2-600-0.90",
+   "model": "j2",
+   "alt_km": 600,
+   "inc_rad": 0.9,
+   "position_m": 0.06510208649432726,
+   "velocity_mps": 6.856947752442053e-05
+  },
+  {
+   "case": "j2-600-1.57",
+   "model": "j2",
+   "alt_km": 600,
+   "inc_rad": 1.57,
+   "position_m": 0.09485736233447488,
+   "velocity_mps": 9.925332907177414e-05
+  },
+  {
+   "case": "j2-600-2.60",
+   "model": "j2",
+   "alt_km": 600,
+   "inc_rad": 2.6,
+   "position_m": 0.03325385341610603,
+   "velocity_mps": 3.527444156840847e-05
+  },
+  {
+   "case": "j2-1200-0.00",
+   "model": "j2",
+   "alt_km": 1200,
+   "inc_rad": 0.0,
+   "position_m": 0.0019342371021796073,
+   "velocity_mps": 1.8761794284320055e-06
+  },
+  {
+   "case": "j2-1200-0.90",
+   "model": "j2",
+   "alt_km": 1200,
+   "inc_rad": 0.9,
+   "position_m": 0.02932229016348052,
+   "velocity_mps": 2.9336679052613034e-05
+  },
+  {
+   "case": "j2-1200-1.57",
+   "model": "j2",
+   "alt_km": 1200,
+   "inc_rad": 1.57,
+   "position_m": 0.04329646615035595,
+   "velocity_mps": 4.357459395825678e-05
+  },
+  {
+   "case": "j2-1200-2.60",
+   "model": "j2",
+   "alt_km": 1200,
+   "inc_rad": 2.6,
+   "position_m": 0.014620003310231252,
+   "velocity_mps": 1.453203983662632e-05
+  },
+  {
+   "case": "j2_drag-470-0.90",
+   "model": "j2_drag",
+   "alt_km": 470,
+   "inc_rad": 0.9,
+   "position_m": 0.17463733811775006,
+   "velocity_mps": 0.0002492811228918828
+  },
+  {
+   "case": "form_ref-600-0.90",
+   "model": "form_ref",
+   "alt_km": 600,
+   "inc_rad": 0.9,
+   "position_m": 0.06510208649432726,
+   "velocity_mps": 6.856947752442053e-05
+  },
+  {
+   "case": "form_member-600-0.90",
+   "model": "form_member",
+   "alt_km": 600,
+   "inc_rad": 0.9,
+   "position_m": 0.0650575575881799,
+   "velocity_mps": 6.852202837085974e-05
+  },
+  {
+   "case": "formation-600-0.90",
+   "model": "formation_relative",
+   "alt_km": 600,
+   "inc_rad": 0.9,
+   "position_m": 4.55175312e-05,
+   "velocity_mps": null
+  }
+ ]
+}

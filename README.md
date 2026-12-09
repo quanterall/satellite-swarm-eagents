@@ -7,6 +7,9 @@ and grows the swarm step by step towards 1,000,000. At each step it measures wha
 first. The owners are of two kinds: a light owner process per satellite, and, on top of it, a full
 [eagent](https://github.com/quanterall/eagent) instance as the satellite's owner agent.
 
+The engine is **eSE, the eagent Swarm Engine**: the swarm, its owners and managers, the physics and the operations,
+with an HTTP interface (`apps/swarm`, `apps/swarm_api`).
+
 **Simulation only.** Nothing here can command a real spacecraft, ground station or satellite network, and nothing
 will.
 
@@ -29,8 +32,8 @@ Watch the 10-minute demonstration of the simulation engine and its integration w
 
 [Watch the full demonstration (MP4)](https://demo.quanterall.com/techupgrade-swarm.mp4?v=177149362)
 
-*TechUPGRADE provides the visualisation; satellite-swarm-eagents provides the simulation engine and its HTTP
-interface ([docs/API.md](docs/API.md)).* The 20,000-satellite view uses the light owner processes; the scalability
+*TechUPGRADE provides the visualisation; satellite-swarm-eagents provides the simulation engine, eSE, and its
+HTTP interface ([docs/API.md](docs/API.md)).* The 20,000-satellite view uses the light owner processes; the scalability
 of full eagent owners is a separate experiment, documented below.
 
 ## What has been measured
@@ -85,13 +88,29 @@ Spark.
   checked against an independent arbitrary-precision integration with PQCF, a regression gate of eight checks over
   12 orbits: two-body within 0.1 mm a day, J2 within 11 cm, a formation's relative motion within 0.05 mm, drag (also
   across the density table's bands, 12 cm) and burns too
-  ([verification](docs/results/verification-pqcf.md)). (The first J2 model, in 0.2.0 and 0.3.0, was 820 km off after a
+  ([verification](docs/results/verification-pqcf.md)); and against two external references with the same figures,
+  Orekit ([Orekit](docs/results/verification-orekit.md)) and Basilisk ([Basilisk](docs/results/verification-basilisk.md)). As a model of reality the physics is simplified:
+  against Orekit's full force model a low orbit is 15–18 km off after a day, mostly the gravity field's terms that
+  depend on longitude ([fidelity](docs/results/fidelity-orekit.md)); J2–J4 about the pole of date are a run option
+  (`zonal`), closing 0.6–1.5 km of it. (The first J2 model, in 0.2.0 and 0.3.0, was 820 km off after a
   day; its results were measured again.) Under both, formations stay within 30 m (worst 28 m). Collision screening,
   the avoidance planner and the debris objects move on the same physics as the satellites: six debris objects at once
   are resolved at 2.2 km, and the planned miss is within 0.3% of the one flown 3–6 h ahead
   ([perturbations](docs/results/phase5-perturbations.md)).
 - **Repeatable runs** (default): the formation and conjunction managers act at the clock's steps, so the same
   parameters give the same run, on an idle or a loaded host ([repeatability](docs/results/repeatability.md)).
+- **Compared with Starlink, from public data** (method, sources and cautions:
+  [bench/external_comparison/starlink](bench/external_comparison/starlink/README.md)); each part reproducible from
+  its harness and CelesTrak's public data:
+  - eSE in Starlink's shape (nine shells from the public catalogue, 10,495 satellites): 600x held, about 2,400x at
+    most ([scale](docs/results/starlink-scale.md));
+  - Starlink's real orbits screened against the other catalogued objects for a day at SpaceX's own threshold (3e-7):
+    about 25 maneuvers per satellite per year with an assumed covariance (3 to 106 across the assumptions), against
+    the 36–46 SpaceX reports to the FCC; 97% for active satellites, as in SpaceX's report
+    ([avoidance](docs/results/starlink-avoidance.md));
+  - eSE's physics against SpaceX-quality trajectories of 300 Starlink satellites: about 50 m after an hour, 3.5 km
+    after twelve (median) ([orbits](docs/results/starlink-orbits.md));
+  - collision-avoidance decisions as SpaceX's report describes them, beside eSE's ([autonomy](docs/results/starlink-autonomy.md)).
 
 **Not demonstrated:** one million fully operational satellite agents; more than one node; 100,000 satellites with
 every Phase 2 subsystem (the gate has not run); real eagent owners beyond 20,000; the real model with formation

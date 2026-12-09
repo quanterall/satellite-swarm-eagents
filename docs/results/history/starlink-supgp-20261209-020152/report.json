@@ -1,0 +1,107 @@
+{
+ "reference": "SGP4 of CelesTrak SupGP (fitted to SpaceX ephemerides)",
+ "fit": {
+  "sets": 11171,
+  "sampled": 300,
+  "fit_rms_km_median": 0.198,
+  "fit_rms_km_p90": 0.271
+ },
+ "rows": [
+  {
+   "mode": "j2_drag",
+   "hours": 1,
+   "satellites": 300,
+   "median_m": 52.157529820721756,
+   "p90_m": 186.47676106949936,
+   "max_m": 2937.884223525853
+  },
+  {
+   "mode": "j2_drag",
+   "hours": 3,
+   "satellites": 300,
+   "median_m": 229.71941313026008,
+   "p90_m": 669.2552049591891,
+   "max_m": 35898.37276712253
+  },
+  {
+   "mode": "j2_drag",
+   "hours": 6,
+   "satellites": 300,
+   "median_m": 823.890490304039,
+   "p90_m": 2471.437731808653,
+   "max_m": 148076.0433451659
+  },
+  {
+   "mode": "j2_drag",
+   "hours": 12,
+   "satellites": 300,
+   "median_m": 3546.066347680714,
+   "p90_m": 9135.57331413255,
+   "max_m": 646584.0665748707
+  },
+  {
+   "mode": "none",
+   "hours": 1,
+   "satellites": 300,
+   "median_m": 33079.700521760606,
+   "p90_m": 62804.49400535509,
+   "max_m": 117084.26020588733
+  },
+  {
+   "mode": "none",
+   "hours": 3,
+   "satellites": 300,
+   "median_m": 88717.34170947627,
+   "p90_m": 165422.69023688277,
+   "max_m": 294336.5099395128
+  },
+  {
+   "mode": "none",
+   "hours": 6,
+   "satellites": 300,
+   "median_m": 177581.00138918663,
+   "p90_m": 317419.15843244386,
+   "max_m": 587241.9114588988
+  },
+  {
+   "mode": "none",
+   "hours": 12,
+   "satellites": 300,
+   "median_m": 350534.1297832353,
+   "p90_m": 629582.850258498,
+   "max_m": 1157866.4238419982
+  },
+  {
+   "mode": "zonal_drag",
+   "hours": 1,
+   "satellites": 300,
+   "median_m": 261.31981454549657,
+   "p90_m": 550.2117764297287,
+   "max_m": 3272.622455842618
+  },
+  {
+   "mode": "zonal_drag",
+   "hours": 3,
+   "satellites": 300,
+   "median_m": 692.9524671794704,
+   "p90_m": 1723.527401058135,
+   "max_m": 36639.92048711139
+  },
+  {
+   "mode": "zonal_drag",
+   "hours": 6,
+   "satellites": 300,
+   "median_m": 1589.0530994798087,
+   "p90_m": 4192.152018609742,
+   "max_m": 149591.192387687
+  },
+  {
+   "mode": "zonal_drag",
+   "hours": 12,
+   "satellites": 300,
+   "median_m": 4376.171555435152,
+   "p90_m": 11521.523534517546,
+   "max_m": 649747.7665180992
+  }
+ ]
+}

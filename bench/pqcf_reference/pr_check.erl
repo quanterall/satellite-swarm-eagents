@@ -23,6 +23,8 @@
 %%   PQCF-007  J2 and drag, 470 km (one band of the density table, its exponential
 %%             integrated by the reference too), 30 s and 300 s steps (the fourth-order
 %%             splitting has a negative middle step, which drag, dissipative, could mind)
+%%   PQCF-009  J2, J3 and J4 about a tilted pole (the Earth's pole of 2027-01-01, 0.15 degrees
+%%             from the J2000 axis): the engine's zonal model, the same orbit matrix
 %%   PQCF-008  a burn under J2: 600 s prograde at 0.05 N, Isp 1500 s, 800 kg, then coasting
 %%             to a day; the engine's swarm_physics (thrust by RK4, J2 by the splitting)
 %%             against the reference integrating gravity, J2 and thrust together (the mass
@@ -47,12 +49,13 @@ limits() ->
       'PQCF-003' => 1.0e-3,          %% 0.046 mm
       'PQCF-004' => 0.25,            %% 5.9 cm at 30 s and longer steps (substeps of at most 30 s)
       'PQCF-005' => 1.0e-9,          %% 9e-11 at worst
+      'PQCF-009' => 0.25,            %% 11.0 cm at worst
       'PQCF-006' => 0.25,            %% 11.9 cm (380-620 km), 7.3 cm on an edge
       'PQCF-007' => 0.25,            %% 6.9 cm at 30 s
       'PQCF-008' => 0.05}.           %% 8 mm after a day
 
 main([Out]) ->
-    Checks = [pqcf001(), pqcf002(), pqcf003(), pqcf004(), pqcf005(), pqcf006(), pqcf007(), pqcf008()],
+    Checks = [pqcf001(), pqcf002(), pqcf003(), pqcf004(), pqcf005(), pqcf006(), pqcf007(), pqcf008(), pqcf009()],
     L = limits(),
     Judged = [C#{limit => maps:get(Id, L), result => case V =< maps:get(Id, L) of true -> pass; false -> fail end}
               || #{id := Id, worst := V} = C <- Checks],
@@ -83,6 +86,20 @@ j2() ->
     Fxy = {mul, [K, Inv2, {add, [1, {mul, [-5, Z2r2]}]}]},
     Fz = {mul, [K, Inv2, {add, [3, {mul, [-5, Z2r2]}]}]},
     [[{mul, [-?MU, {sym, x}, R3, Fxy]}], [{mul, [-?MU, {sym, y}, R3, Fxy]}], [{mul, [-?MU, {sym, z}, R3, Fz]}]].
+
+%% J2, J3, J4 about the unit axis K, as the engine's zonal_accel/2: for each degree n,
+%%   a = -mu J_n Re^n r^-(n+2) (-(n+1) P_n(u) r^ + P_n'(u) (K - u r^)),  u = r.K / r
+zonal({Kx, Ky, Kz}) ->
+    Rinv = {pow, r2(), {rat, -1, 2}},
+    U = {mul, [{add, [{mul, [Kx, {sym, x}]}, {mul, [Ky, {sym, y}]}, {mul, [Kz, {sym, z}]}]}, Rinv]},
+    U2 = {mul, [U, U]}, U3 = {mul, [U, U, U]}, U4 = {mul, [U, U, U, U]},
+    Terms = [{2, 1.08262668e-3, {add, [{mul, [1.5, U2]}, -0.5]}, {mul, [3, U]}},
+             {3, -2.53265649e-6, {add, [{mul, [2.5, U3]}, {mul, [-1.5, U]}]}, {add, [{mul, [7.5, U2]}, -1.5]}},
+             {4, -1.61962159e-6, {add, [{mul, [4.375, U4]}, {mul, [-3.75, U2]}, 0.375]}, {add, [{mul, [17.5, U3]}, {mul, [-7.5, U]}]}}],
+    [[{mul, [-?MU * Jn * math:pow(?RE, N), {pow, r2(), {rat, -(N + 2), 2}},
+             {add, [{mul, [-(N + 1), P, {sym, C}, Rinv]}, {mul, [Dp, {add, [Kc, {mul, [-1, U, {sym, C}, Rinv]}]}]}]}]}
+      || {N, Jn, P, Dp} <- Terms]
+     || {C, Kc} <- [{x, Kx}, {y, Ky}, {z, Kz}]].
 
 %% drag, as the engine models it: -1/2 rho |v| v B, rho = Rho0 exp(-(h - H0)/Hs), h in km
 drag(B, {H0, Rho0, Hs}) ->
@@ -216,6 +233,16 @@ density_band(H) ->
         [X | _] -> X;
         [] -> lists:last(Bands)
     end.
+
+pqcf009() ->
+    Secs = calendar:datetime_to_gregorian_seconds({{2027, 1, 1}, {0, 0, 0}})
+           - calendar:datetime_to_gregorian_seconds({{2000, 1, 1}, {12, 0, 0}}),
+    K = swarm_perturb:pole_of(float(Secs)),
+    swarm_perturb:set_epoch(float(Secs)),
+    Rows = [#{alt_km => A, inc_rad => I, error_m => dist(engine(zonal, null, S, ?DAY, 30.0), reference([gravity(), zonal(K)], S, 0, ?DAY))}
+            || {A, I, S} <- matrix()],
+    persistent_term:erase({swarm_perturb, pole}),
+    check('PQCF-009', <<"J2, J3, J4 about the pole of 2027-01-01, 12 orbits, 30 s steps, a day">>, Rows, error_m).
 
 pqcf007() ->
     S = swarm_orbit:circular(470000.0, 0.9, 0.3, 0.0),

@@ -30,6 +30,7 @@ the engine steps 30 s, as the satellites do.
 | PQCF-005 | J2's energy (kinetic plus the potential with J2) kept by the engine, 12 orbits | relative drift 9e-11 | 1e-9 | pass |
 | PQCF-006 | J2 and drag across the density table's bands: an orbit from 380 to 620 km (crossing the edges at 400, 450, 500 and 600 km twice an orbit); circular orbits on the edges at 450 and 500 km | 11.9 cm (380-620 km); 7.3 cm and 6.3 cm on the edges | 25 cm | pass |
 | PQCF-007 | J2 and drag, 470 km (the density's exponential integrated by the reference too), 30 / 300 s steps | 6.9 cm / 6.9 cm | 25 cm | pass |
+| PQCF-009 | J2, J3 and J4 about the Earth's pole of 2027-01-01 (0.15 degrees from the J2000 axis), the 12 orbits (added 8 December) | 11.0 cm | 25 cm | pass |
 | PQCF-008 | a 600 s burn under J2 (0.05 N, Isp 1,500 s, 800 kg), the reference integrating gravity, J2 and thrust together with the falling mass | 8 µm after the burn, 8 mm after a day | 5 cm | pass |
 
 What they show:

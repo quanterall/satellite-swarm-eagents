@@ -1,0 +1,86 @@
+{
+ "population": 10495,
+ "rate": 600,
+ "wall_s": 180,
+ "layouts": {
+  "default": {
+   "population": {
+    "active": 10495,
+    "target": 10495,
+    "by_lifecycle": {
+     "active": 10495,
+     "safe_hold": 0,
+     "failed": 0,
+     "disposed": 0,
+     "retiring": 0,
+     "provisioned": 0,
+     "initializing": 0,
+     "degraded": 0
+    },
+    "by_node": {
+     "nonode@nohost": 10495
+    },
+    "by_shell": {
+     "S1": 1750,
+     "S2": 1749,
+     "S3": 1749,
+     "S4": 1749,
+     "S5": 1749,
+     "S6": 1749
+    }
+   },
+   "sim_hours": 30.141666666666666,
+   "rate_now": 600.8793356130923,
+   "rate_median": 601.1730205278593,
+   "memory_total_mb_last": 271.927679,
+   "memory_per_agent_bytes_median": 17204.83506431634,
+   "processes_last": 12647,
+   "run_queue_median": 0,
+   "advance_msgs_per_s_median": 206402.5094769137,
+   "samples": 89,
+   "wall_s": 180,
+   "provisioning_wall_s": 1.0220627784729004
+  },
+  "starlink-2026-12-08": {
+   "population": {
+    "active": 10495,
+    "target": 10495,
+    "by_lifecycle": {
+     "active": 10495,
+     "safe_hold": 0,
+     "failed": 0,
+     "disposed": 0,
+     "retiring": 0,
+     "provisioned": 0,
+     "initializing": 0,
+     "degraded": 0
+    },
+    "by_node": {
+     "nonode@nohost": 10495
+    },
+    "by_shell": {
+     "L43A": 3147,
+     "L43B": 328,
+     "L53A": 3472,
+     "L53B": 288,
+     "L53R": 989,
+     "L70A": 655,
+     "L70B": 129,
+     "L70C": 54,
+     "L97": 1433
+    }
+   },
+   "sim_hours": 30.141666666666666,
+   "rate_now": 595.6416464891041,
+   "rate_median": 600.0,
+   "memory_total_mb_last": 291.998199,
+   "memory_per_agent_bytes_median": 17186.431634111483,
+   "processes_last": 12902,
+   "run_queue_median": 0,
+   "advance_msgs_per_s_median": 213775.0286866602,
+   "samples": 89,
+   "wall_s": 180,
+   "provisioning_wall_s": 1.0201659202575684
+  }
+ }
+}

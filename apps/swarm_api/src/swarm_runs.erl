@@ -60,10 +60,18 @@ scenarios() ->
                            description => <<"what the managers know of the satellites' states: exact, or with "
                                             "navigation errors (synthetic; dgnss relative 0.1 m and 0.1 mm/s, gnss "
                                             "relative 1 m and 1 mm/s); the report measures the true states">>},
-           perturbations => #{default => <<"none">>, values => [<<"none">>, <<"j2">>, <<"j2_drag">>],
-                              description => <<"beyond two-body motion: the Earth's flattening (J2, the full force) and "
-                                               "atmospheric drag (exponential atmosphere; each satellite's ballistic "
-                                               "coefficient within +-10%)">>},
+           perturbations => #{default => <<"none">>, values => [<<"none">>, <<"j2">>, <<"j2_drag">>, <<"zonal">>, <<"zonal_drag">>],
+                              description => <<"beyond two-body motion: j2, the Earth's flattening (the full J2 force, about "
+                                               "the J2000 axis); zonal, J2, J3 and J4 about the Earth's pole of the run's "
+                                               "epoch (closer to reality: fidelity-orekit.md); _drag adds atmospheric drag "
+                                               "(exponential atmosphere; each satellite's ballistic coefficient within "
+                                               "+-10%)">>},
+           layout => #{default => <<"default">>, values => [<<"default">>, <<"starlink-2026-12-08">>],
+                       description => <<"the constellation's shells: default, eSE's six shells (29 to 99 degrees, 550 to "
+                                        "1,000 km), the satellites shared evenly; starlink-2026-12-08, the Starlink "
+                                        "constellation's groups as the public catalogue showed them on 8 December 2026 "
+                                        "(43, 53, 70 and 97.5 degrees, 350 to 480 km, each with its share of the "
+                                        "satellites: docs/results/starlink-baseline.md), scaled to population">>},
            repeatable => #{default => true, values => [true, false],
                            description => <<"the formation and conjunction managers act after each simulation step, "
                                             "at its time, while the clock waits: the same parameters give the same "
@@ -136,6 +144,7 @@ scenarios() ->
                    perturbations => maps:get(perturbations, SK),
                    navigation => maps:get(navigation, SK),
                    repeatable => maps:get(repeatable, SK),
+                   layout => maps:get(layout, SK),
                    formations => #{default => 1, min => 1, max => 200},
                    members => #{default => 9, min => 2, max => 20},
                    shape => #{default => <<"line">>, values => [<<"line">>, <<"ring">>]},
@@ -297,6 +306,8 @@ provision(Id, Scenario, #{population := N, rate := Rate, planes_per_shell := Pl,
         Eagent = maps:get(owners, P, <<"light">>) =:= <<"eagent">>,
         application:set_env(swarm, eagent_owners, Eagent),
         application:set_env(swarm, perturbations, binary_to_atom(maps:get(perturbations, P, <<"none">>))),
+        %% the Earth's pole at the run's reference epoch (for zonal)
+        swarm_perturb:set_epoch(epoch_after_j2000(<<"2027-01-01T00:00:00Z">>)),
         application:set_env(swarm, navigation, binary_to_atom(maps:get(navigation, P, <<"exact">>))),
         case Eagent of
             true -> application:set_env(swarm, eagent_device_api, <<"http://127.0.0.1:18492/sats">>);
@@ -306,7 +317,11 @@ provision(Id, Scenario, #{population := N, rate := Rate, planes_per_shell := Pl,
         erlang:garbage_collect(),
         M0 = erlang:memory(total),
         T0 = erlang:monotonic_time(millisecond),
-        {ok, Prov} = swarm_provision:run(#{target => N, planes_per_shell => Pl, alt_jitter_km => J}),
+        Layout = case maps:get(layout, P, <<"default">>) of
+            <<"default">> -> #{};
+            L -> #{shells => swarm_provision:layout(L, N)}
+        end,
+        {ok, Prov} = swarm_provision:run(Layout#{target => N, planes_per_shell => Pl, alt_jitter_km => J}),
         Repeatable = maps:get(repeatable, P, true) =:= true,
         OnStep = case Repeatable of
             true -> [{swarm_formations, at, []} || Scenario =:= <<"formation">>]
@@ -548,6 +563,12 @@ public(R) -> maps:merge(maps:with([run_id, scenario_id, state, created_wall, pop
 
 last_sim(#{series := [#{t_sim_ns := T} | _]}) -> T;
 last_sim(_) -> null.
+
+%% seconds from J2000 (2000-01-01T12:00, TT taken as UTC: a minute off, nothing for the pole)
+epoch_after_j2000(<<Y:4/binary, "-", Mo:2/binary, "-", D:2/binary, "T", H:2/binary, ":", Mi:2/binary, ":", Se:2/binary, "Z">>) ->
+    I = fun binary_to_integer/1,
+    calendar:datetime_to_gregorian_seconds({{I(Y), I(Mo), I(D)}, {I(H), I(Mi), I(Se)}})
+        - calendar:datetime_to_gregorian_seconds({{2000, 1, 1}, {12, 0, 0}}).
 
 control_enabled() -> swarm_api_app:setting(control, "SWARM_API_CONTROL").
 

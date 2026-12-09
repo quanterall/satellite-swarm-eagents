@@ -1,0 +1,103 @@
+{
+ "windows": [
+  {
+   "starlink": 11148,
+   "conjunctions": 2598,
+   "window": 0,
+   "candidates": 3963,
+   "bodies": 15250,
+   "screen_ms": 183313
+  },
+  {
+   "starlink": 11148,
+   "conjunctions": 2589,
+   "window": 1,
+   "candidates": 3861,
+   "bodies": 15250,
+   "screen_ms": 179476
+  },
+  {
+   "starlink": 11148,
+   "conjunctions": 2530,
+   "window": 2,
+   "candidates": 3956,
+   "bodies": 15250,
+   "screen_ms": 184302
+  },
+  {
+   "starlink": 11148,
+   "conjunctions": 2558,
+   "window": 3,
+   "candidates": 3890,
+   "bodies": 15250,
+   "screen_ms": 282541
+  }
+ ],
+ "conjunctions_under_1km": 394,
+ "conjunctions_under_5km": 10275,
+ "days": 1.0,
+ "maneuvers_at_3e7": {
+  "high": {
+   "count": 3224,
+   "per_starlink_per_year": 105.55794761392178
+  },
+  "low": {
+   "count": 102,
+   "per_starlink_per_year": 3.339612486544672
+  },
+  "mid": {
+   "count": 751,
+   "per_starlink_per_year": 24.588715464657337
+  }
+ },
+ "per_starlink_per_year_under_1km": 12.900071761750986,
+ "per_starlink_per_year_under_5km": 336.4168460710441,
+ "starlink": 11148,
+ "catalog": {
+  "t0": "2026-12-08T16:00:00+00:00",
+  "objects_in_files": 19604,
+  "kept": 15250,
+  "starlink": 11148,
+  "other": 4102,
+  "skipped": {
+   "altitude": 4354,
+   "sgp4_error": 0
+  },
+  "windows": [
+   {
+    "window": 0,
+    "start": "2026-12-08T16:00:00+00:00",
+    "bodies": 15250,
+    "sgp4_errors": 0
+   },
+   {
+    "window": 1,
+    "start": "2026-12-08T22:00:00+00:00",
+    "bodies": 15250,
+    "sgp4_errors": 0
+   },
+   {
+    "window": 2,
+    "start": "2026-12-09T04:00:00+00:00",
+    "bodies": 15250,
+    "sgp4_errors": 0
+   },
+   {
+    "window": 3,
+    "start": "2026-12-09T10:00:00+00:00",
+    "bodies": 15250,
+    "sgp4_errors": 0
+   }
+  ],
+  "hours": 6.0,
+  "element_age_days_median": 0.29806299666666664,
+  "element_age_days_p90": 0.6986932866666667,
+  "sources": [
+   "active.json",
+   "cosmos-1408-debris.json",
+   "cosmos-2251-debris.json",
+   "fengyun-1c-debris.json",
+   "iridium-33-debris.json"
+  ]
+ }
+}

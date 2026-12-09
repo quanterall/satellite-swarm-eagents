@@ -5,6 +5,10 @@
 %% and shell, and the constellation orchestrator. The same scenario gives the
 %% same constellation, ids and orbits, on every run (SYS-006).
 %%
+%% A shell is {Name, {LoKm, HiKm}, InclinationDeg}, the satellites shared evenly among the
+%% shells, or {Name, {LoKm, HiKm}, InclinationDeg, Count} with a count of its own (a layout
+%% with shells of different sizes: layout/2). A named layout: layout(Name, Target).
+%%
 %% Orbits are circular: a shell's altitude band is spread over its planes,
 %% its planes' ascending nodes evenly over 360 degrees, and a plane's
 %% satellites evenly along it.
@@ -13,7 +17,7 @@
 %% p-<shell>-<plane>, s-<shell>, constellation.
 -module(swarm_provision).
 
--export([run/1, plan/1, defaults/0, root/0]).
+-export([run/1, plan/1, layout/2, defaults/0, root/0]).
 
 root() -> <<"constellation">>.
 
@@ -23,13 +27,41 @@ defaults() ->
                  {<<"S4">>, {707, 744}, 97.2}, {<<"S5">>, {946, 978}, 30.0}, {<<"S6">>, {967, 1002}, 99.4}],
       sat => #{mass_kg => 800.0, propellant_kg => 40.0, battery_wh => 3000.0, temp_k => 290.0}}.
 
+%% Named layouts. starlink-2026-12-08: the Starlink constellation's groups as the public
+%% catalogue showed them on 8 December 2026 (CelesTrak GP data, 11,169 objects; the 10,495
+%% in groups of at least 50 by inclination and mean altitude:
+%% docs/results/starlink-baseline.md), scaled to Target. The 53-degree satellites at
+%% 350-430 km, most likely raising or lowering, are one band.
+layout(<<"starlink-2026-12-08">>, Target) ->
+    Groups = [{<<"L43A">>, {480, 480}, 43.0, 3147}, {<<"L43B">>, {350, 350}, 43.0, 328},
+              {<<"L53A">>, {460, 460}, 53.0, 3472}, {<<"L53B">>, {470, 470}, 53.0, 288},
+              {<<"L53R">>, {350, 430}, 53.0, 989},
+              {<<"L70A">>, {470, 470}, 70.0, 655}, {<<"L70B">>, {480, 480}, 70.0, 129}, {<<"L70C">>, {360, 360}, 70.0, 54},
+              {<<"L97">>, {470, 470}, 97.5, 1433}],
+    Total = lists:sum([C || {_, _, _, C} <- Groups]),
+    Scaled = [{Sh, Alt, Inc, C * Target div Total} || {Sh, Alt, Inc, C} <- Groups],
+    %% the satellites lost to rounding down, to the largest groups first
+    Left = Target - lists:sum([C || {_, _, _, C} <- Scaled]),
+    ByCount = lists:reverse(lists:keysort(4, Scaled)),
+    Extra = maps:from_list([{Sh, 1} || {Sh, _, _, _} <- lists:sublist(ByCount, Left)]),
+    [{Sh, Alt, Inc, C + maps:get(Sh, Extra, 0)} || {Sh, Alt, Inc, C} <- Scaled].
+
+%% each shell's count: its own, or an even share of N among the shells without one
+counts(N, Shells) ->
+    Own = lists:sum([C || {_, _, _, C} <- Shells]),
+    Even = [S || {_, _, _} = S <- Shells],
+    NE = length(Even),
+    {Out, _} = lists:mapfoldl(fun({Sh, Alt, Inc, C}, K) -> {{Sh, Alt, Inc, C}, K};
+                                 ({Sh, Alt, Inc}, K) -> {{Sh, Alt, Inc, share(max(0, N - Own), NE, K)}, K + 1}
+                              end, 0, Shells),
+    Out.
+
 %% {ok, #{satellites, clusters, planes, shells, ms}}.
 run(Cfg0) ->
     Cfg = maps:merge(defaults(), Cfg0),
     #{target := N, shells := Shells, planes_per_shell := P, cluster_size := C, epoch := E, fanout_limit := F} = Cfg,
     T0 = erlang:monotonic_time(millisecond),
-    NS = length(Shells),
-    Plan = [{Sh, Alt, Inc, share(N, NS, I)} || {I, {Sh, Alt, Inc}} <- lists:enumerate(0, Shells)],
+    Plan = counts(N, Shells),
     Tree = [shell(Sh, Alt, Inc, Count, P, C, Cfg) || {Sh, Alt, Inc, Count} <- Plan, Count > 0],
     SatIds = [maps:get(id, Sp) || {_, Planes} <- Tree, {_, Clusters} <- Planes, {_, Specs} <- Clusters, Sp <- Specs],
     Running = [Id || Id <- SatIds, swarm:whereis(Id) =/= undefined],
@@ -86,15 +118,14 @@ rollback(Started) ->
 plan(Cfg0) ->
     Cfg = maps:merge(defaults(), Cfg0),
     #{target := N, shells := Shells, planes_per_shell := P, cluster_size := C} = Cfg,
-    NS = length(Shells),
-    Counts = [share(N, NS, I) || I <- lists:seq(0, NS - 1)],
+    Counts = [Count || {_, _, _, Count} <- counts(N, Shells)],
     PlanesPer = [min(P, Count) || Count <- Counts, Count > 0],
     Clusters = lists:sum([(share(Count, Used, Pl) + C - 1) div C
                           || {Count, Used} <- lists:zip([X || X <- Counts, X > 0], PlanesPer),
                              Pl <- lists:seq(0, Used - 1)]),
     Planes = lists:sum(PlanesPer),
     Sh = length(PlanesPer),
-    #{satellites => N, clusters => Clusters, planes => Planes, shells => Sh,
+    #{satellites => lists:sum(Counts), clusters => Clusters, planes => Planes, shells => Sh,
       managers => Clusters + Planes + Sh + 1, processes_min => N + Clusters + Planes + Sh + 1}.
 
 %% shell I's share of N, the remainder to the first shells
