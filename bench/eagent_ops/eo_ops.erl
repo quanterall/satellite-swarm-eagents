@@ -41,8 +41,8 @@ main([Out, QArg | Pops]) ->
     io:format("report: ~s~n", [Out]).
 
 run(N, Q) ->
-    application:set_env(swarm, eagent_owners, true),
-    application:set_env(swarm, eagent_device_api, <<"http://127.0.0.1:18492/sats">>),
+    application:set_env(ese, eagent_owners, true),
+    application:set_env(ese, eagent_device_api, <<"http://127.0.0.1:18492/sats">>),
     {ok, _} = application:ensure_all_started(swarm),
     reset_counters(),
     catch ets:delete(eo_traces),
@@ -51,14 +51,14 @@ run(N, Q) ->
     T0 = now_ms(),
     {ok, _} = swarm_provision:run(#{target => N}),
     ProvMs = now_ms() - T0,
-    Ids = lists:sort([Id || {Id, _} <- ets:tab2list(swarm_owners)]),
+    Ids = lists:sort([Id || {Id, _} <- ets:tab2list(ese_owners)]),
     Faulty = [Id || {I, Id} <- lists:enumerate(Ids), I rem 100 =:= 0],
     Healthy = [Id || {I, Id} <- lists:enumerate(Ids), I rem 100 =:= 50],
-    {ok, C} = swarm_clock:start_link(#{run_id => <<"eo-ops">>, step_ns => 30 * ?S, mode => accelerated, rate => 60}),
+    {ok, C} = ese_clock:start_link(#{run_id => <<"eo-ops">>, step_ns => 30 * ?S, mode => accelerated, rate => 60}),
     unlink(C),
-    {ok, _} = swarm_clock:step(1),
-    [ok = sat_owner:inject_fault(swarm:whereis(Id), battery) || Id <- Faulty],
-    ok = swarm_clock:run(),
+    {ok, _} = ese_clock:step(1),
+    [ok = sat_owner:inject_fault(ese:whereis(Id), battery) || Id <- Faulty],
+    ok = ese_clock:run(),
     %% 3. eagent's monitor
     T3 = now_ms(),
     Alerted = wait_alerts(Faulty, T3 + 180_000),
@@ -79,7 +79,7 @@ run(N, Q) ->
     ApproveMs = now_ms() - T5,
     timer:sleep(1500),                  %% a step or two for the commands to show
     %% 6. the satellites
-    Held = [Id || Id <- Ids, maps:get(lifecycle, sat_owner:status(swarm:whereis(Id))) =:= safe_hold],
+    Held = [Id || Id <- Ids, maps:get(lifecycle, sat_owner:status(ese:whereis(Id))) =:= safe_hold],
     Executed = [A || A <- eagent_approvals:list(#{status => all}), maps:get(kind, A) =:= <<"write">>],
     %% 7. questions
     Sample = lists:sublist(lists:append([[A, B] || {A, B} <- lists:zip(Ids, lists:reverse(Ids))]), Q),
@@ -87,7 +87,7 @@ run(N, Q) ->
     Hot = spawn_link(fun() -> hot(#{}) end),
     %% the answer is checked against the satellite's battery before and after its run
     Answers = pmap(fun(Id) ->
-                       B0 = maps:get(battery_wh, sat_owner:status(swarm:whereis(Id))),
+                       B0 = maps:get(battery_wh, sat_owner:status(ese:whereis(Id))),
                        Since = erlang:system_time(millisecond) - 2000,
                        A = agent(Id, <<"QUESTION sat=", Id/binary, ": what is its battery energy now?">>),
                        %% the battery values the satellite recorded into eagent during the run
@@ -95,14 +95,14 @@ run(N, Q) ->
                            L when is_list(L) -> [V || #{value := V} <- L] ++ [V || {_, V} <- L, is_number(V)];
                            _ -> []
                        end,
-                       {Id, A, {B0, maps:get(battery_wh, sat_owner:status(swarm:whereis(Id))), Recorded, get(last_trace)}}
+                       {Id, A, {B0, maps:get(battery_wh, sat_owner:status(ese:whereis(Id))), Recorded, get(last_trace)}}
                    end, lists:usort(Sample)),
     QuestionMs = now_ms() - T7,
     Hot ! {stop, self()},
     HotQueues = receive {hot, HQ} -> HQ end,
-    ok = swarm_clock:pause(),
-    #{stats := #{steps := NSteps, step_us_total := Tot, step_us_max := Max}} = swarm_clock:info(),
-    #{sim_ns := SimNs} = swarm_clock:now(),
+    ok = ese_clock:pause(),
+    #{stats := #{steps := NSteps, step_us_total := Tot, step_us_max := Max}} = ese_clock:info(),
+    #{sim_ns := SimNs} = ese_clock:now(),
     gc(),
     R = #{satellites => N, eagent_instances => length(catch_list(fun device_profiles:list_profiles/0)),
           provision_ms => ProvMs, memory_total_end => erlang:memory(total), memory_growth => erlang:memory(total) - M0,
@@ -143,9 +143,9 @@ run(N, Q) ->
           model_calls => maps:from_list([{K, counters:get(persistent_term:get(eo_model_calls), I)} || {I, K} <- lists:enumerate(eo_model:kinds())]),
           satellite_api_calls => #{ok => counters:get(persistent_term:get(eo_api_calls), 1),
                                    refused => counters:get(persistent_term:get(eo_api_calls), 2)},
-          readings_refused_by_eagent => swarm_eagent:rejected()},
+          readings_refused_by_eagent => ese_eagent:rejected()},
     io:format("== ~p: ~p~n", [N, R]),
-    swarm_clock:stop(),
+    ese_clock:stop(),
     application:stop(swarm),
     R.
 
@@ -243,7 +243,7 @@ hot(Max) ->
         hot(M)
     end.
 
-cluster(Id) -> maps:get(cluster_mgr, sat_owner:status(swarm:whereis(Id))).
+cluster(Id) -> maps:get(cluster_mgr, sat_owner:status(ese:whereis(Id))).
 
 wait_alerts(Faulty, Deadline) ->
     Alerted = lists:usort([I || #{instance := I, metric := <<"battery_wh">>} <- eagent_monitor:alerts(#{})]),

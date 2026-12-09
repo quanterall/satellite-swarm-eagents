@@ -175,14 +175,14 @@ events_since(Seq, Types, Limit) ->
             All = case swarm_run_store:read(Id, events) of {ok, L} -> L; _ -> [] end,
             lists:sublist([E || #{event_id := N, event_type := T} = E <- All, N > Seq,
                                 Types =:= all orelse lists:member(T, Types)], Limit);
-        _ -> swarm_events:since(Seq, Types, Limit)
+        _ -> ese_events:since(Seq, Types, Limit)
     end.
 
 %% -- status ------------------------------------------------------------------------
 
 status(Run) ->
     Clock = case ctx() of
-        live -> case catch swarm_clock:info() of #{} = I -> I; _ -> #{} end;
+        live -> case catch ese_clock:info() of #{} = I -> I; _ -> #{} end;
         _ -> #{}
     end,
     Sats = sats(),
@@ -204,7 +204,7 @@ status(Run) ->
                         end,
         versions => #{build => build(), config_hash => maps:get(config_hash, Run),
                       physics_model => maps:with([model, model_version, frame, perturbations], swarm_physics:model()),
-                      safety_policy => maps:get(version, swarm_safety:policy())}}).
+                      safety_policy => maps:get(version, ese_safety:policy())}}).
 
 %% -- catalog -------------------------------------------------------------------------
 
@@ -246,7 +246,7 @@ el(#{pos_m := R, vel_mps := V}) ->
 %% -- one satellite -------------------------------------------------------------------
 
 satellite(Sat, Run) ->
-    {Live, S} = case {ctx(), maps:get(state, Run), swarm:whereis(Sat)} of
+    {Live, S} = case {ctx(), maps:get(state, Run), ese:whereis(Sat)} of
         {live, St, Pid} when (St =:= running orelse St =:= paused), is_pid(Pid) ->
             {true, maps:merge(sat_owner:status(Pid), sat_owner:physics_state(Pid))};
         _ ->
@@ -255,7 +255,7 @@ satellite(Sat, Run) ->
                 false -> throw({http, 404, unknown_satellite})
             end
     end,
-    L = swarm_limits:get(),
+    L = ese_limits:get(),
     #{sat_id => Sat, live => Live, state_version => maps:get(state_version, S, null), sim_time_ns => maps:get(sim_ns, S),
       identity => #{shell => maps:get(shell, S), plane => maps:get(plane, S), cluster => maps:get(cluster_mgr, S),
                     lifecycle => maps:get(lifecycle, S)},
@@ -323,7 +323,7 @@ catch_list(F) -> try F() of L when is_list(L) -> L; _ -> [] catch _:_ -> [] end.
 %% an object's state at the run's current simulated time (its orbit is elliptical:
 %% drawn from its elements as a circle it would be off by up to a*e, ~200 km)
 now_state(R0, V0, Ep) ->
-    case ctx() =:= live andalso catch swarm_clock:now() of
+    case ctx() =:= live andalso catch ese_clock:now() of
         #{sim_ns := Now} ->
             {ok, R, V, _} = swarm_orbit:propagate(R0, V0, (Now - Ep) / 1.0e9),
             #{now => #{sim_ns => Now, position_m => vec(R), velocity_mps => vec(V)}};
@@ -348,7 +348,7 @@ hierarchy(Qs) ->
     end,
     Mine = [S#{sat_id => Sat} || {Sat, S} <- Sats, Parent =:= undefined orelse ParentF(S) =:= Parent],
     Groups = maps:groups_from_list(KeyF, Mine),
-    Cap = maps:get(battery_capacity_wh, swarm_limits:get()),
+    Cap = maps:get(battery_capacity_wh, ese_limits:get()),
     %% owner agents (owners = eagent): pending approvals by instance, once for the request
     Owners = ctx() =:= live andalso swarm_api_app:eagent(),
     Pending = case Owners of
@@ -387,7 +387,7 @@ shell_id(#{shell := Sh}) -> <<"s-", Sh/binary>>.
 plane_id(#{shell := Sh, plane := P}) -> iolist_to_binary(io_lib:format("p-~s-~2..0B", [Sh, P])).
 
 manager(Id) ->
-    case catch swarm_mgr:info(swarm_mgr:whereis(Id)) of
+    case catch ese_mgr:info(ese_mgr:whereis(Id)) of
         #{epoch := E} = I -> #{epoch => E, node => node(), escalations => maps:get(escalations, I, 0)};
         _ -> #{}
     end.
@@ -454,7 +454,7 @@ report(Run, Series) ->
       build => build(), config_hash => maps:get(config_hash, Run), params => maps:get(params, Run),
       hardware => #{cpus => erlang:system_info(logical_processors_available), schedulers => erlang:system_info(schedulers_online),
                     otp => list_to_binary(erlang:system_info(otp_release)), memory_total_bytes_now => erlang:memory(total)},
-      topology => #{nodes => 1, partitions => application:get_env(swarm, partitions, 64)},
+      topology => #{nodes => 1, partitions => application:get_env(ese, partitions, 64)},
       population => #{target => maps:get(population_target, Run), active => maps:get(population_active, Last, null)},
       simulation_rate => case Rates of [] -> #{}; _ -> #{mean => lists:sum(Rates) / length(Rates), min => lists:min(Rates),
                                                           target => maps:get(acceleration_factor, Run, null)} end,

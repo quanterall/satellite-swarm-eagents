@@ -56,8 +56,8 @@ warning(_) -> 24 * 3600.
 
 run(N, Case) ->
     W = warning(Case),
-    application:set_env(swarm, eagent_owners, true),
-    application:set_env(swarm, eagent_device_api, <<"http://127.0.0.1:18492/sats">>),
+    application:set_env(ese, eagent_owners, true),
+    application:set_env(ese, eagent_device_api, <<"http://127.0.0.1:18492/sats">>),
     {ok, _} = application:ensure_all_started(swarm),
     persistent_term:put(eo_model_calls, counters:new(length(eo_model:kinds()), [write_concurrency])),
     persistent_term:put(eo_api_calls, counters:new(2, [write_concurrency])),
@@ -66,43 +66,43 @@ run(N, Case) ->
     catch ets:delete(ce_busy), ets:new(ce_busy, [named_table, public, set]),
     Planes = list_to_integer(os:getenv("SSE_PLANES_PER_SHELL", "72")),
     {ok, _} = swarm_provision:run(#{target => N, planes_per_shell => Planes}),
-    {ok, C} = swarm_clock:start_link(#{run_id => atom_to_binary(Case), step_ns => ?STEP_S * ?S,
+    {ok, C} = ese_clock:start_link(#{run_id => atom_to_binary(Case), step_ns => ?STEP_S * ?S,
                                        mode => accelerated, rate => rate()}), unlink(C),
-    {ok, _} = swarm_clock:step(1),
-    #{sim_ns := T0} = swarm_clock:now(),
-    ByCluster = maps:groups_from_list(fun(Id) -> maps:get(cluster_mgr, sat_owner:status(swarm:whereis(Id))) end,
-                                      lists:sort([Id || {Id, _} <- ets:tab2list(swarm_owners)])),
+    {ok, _} = ese_clock:step(1),
+    #{sim_ns := T0} = ese_clock:now(),
+    ByCluster = maps:groups_from_list(fun(Id) -> maps:get(cluster_mgr, sat_owner:status(ese:whereis(Id))) end,
+                                      lists:sort([Id || {Id, _} <- ets:tab2list(ese_owners)])),
     {Cluster, Members} = hd(lists:sort([{Cl, lists:sort(Ms)} || {Cl, Ms} <- maps:to_list(ByCluster),
                                                               length(Ms) =:= 10, binary:match(Cl, <<"c-S1-">>) =/= nomatch])),
     Threat = lists:nth(5, Members),
     Start = maps:from_list([{Id, state(Id)} || Id <- Members]),
     Obj = debris(maps:get(Threat, Start), float(W), ?MISS0_M, 0.9),
-    All = [{Id, R, V} || {Id, _} <- ets:tab2list(swarm_owners),
-                         #{pos_m := R, vel_mps := V} <- [sat_owner:physics_state(swarm:whereis(Id))]],
+    All = [{Id, R, V} || {Id, _} <- ets:tab2list(ese_owners),
+                         #{pos_m := R, vel_mps := V} <- [sat_owner:physics_state(ese:whereis(Id))]],
     {Hits, _} = swarm_conjunction:screen(All, Obj, float(W + 3600), 5000.0, 60.0),
     {ok, Plan} = swarm_avoid:plan(#{sats => [{Id, maps:get(Id, Start)} || Id <- Members], object => Obj,
                                     tca_s => float(W), target_m => ?TARGET_M, horizon_s => float(W + 1800), step_s => 60.0}),
     #{direction := Dir, burns := Burns} = Plan,
     _ = Case =:= battery andalso
-        ok =:= sat_owner:telemetry_sync(swarm:whereis(Threat), #{sim_ns => T0, battery_wh => 405.0}),
+        ok =:= sat_owner:telemetry_sync(ese:whereis(Threat), #{sim_ns => T0, battery_wh => 405.0}),
     %% from here time runs
-    ok = swarm_clock:run(),
+    ok = ese_clock:run(),
     Wall0 = now_ms(),
     CaseStart = erlang:system_time(millisecond),
     [ask(Id, Cluster, Dir, D, Obj, T0, W, 1) || #{sat := Id, duration_s := D} <- Burns],
     Unresolved = loop(Case, Members, Cluster, Threat, Obj, T0, W, #{}, T0),
-    ok = swarm_clock:pause(),
-    #{sim_ns := Tdone} = swarm_clock:now(),
+    ok = ese_clock:pause(),
+    #{sim_ns := Tdone} = ese_clock:now(),
     WallLoop = now_ms() - Wall0,
     Late = [Id || Id <- Unresolved, ets:lookup(ce, {escalated, Id}) =:= []],
     _ = Late =/= [] andalso
-        catch swarm_mgr:escalate(swarm_mgr:whereis(Cluster), #{kind => conjunction_unresolved, sats => Late, tca_s => W}),
+        catch ese_mgr:escalate(ese_mgr:whereis(Cluster), #{kind => conjunction_unresolved, sats => Late, tca_s => W}),
     run_to(T0 + (W - 120) * ?S),
-    #{sim_ns := Tn} = swarm_clock:now(),
+    #{sim_ns := Tn} = ese_clock:now(),
     Dt = (Tn - T0) / ?S,
     {ok, Ron, Von, _} = swarm_orbit:propagate(element(1, Obj), element(2, Obj), Dt),
     Actual = [begin
-                  #{pos_m := R, vel_mps := V} = sat_owner:physics_state(swarm:whereis(Id)),
+                  #{pos_m := R, vel_mps := V} = sat_owner:physics_state(ese:whereis(Id)),
                   #{miss_m := M} = swarm_conjunction:closest({R, V}, {Ron, Von}, 0.0, 600.0, 5.0),
                   {Id, M}
               end || Id <- Members],
@@ -121,7 +121,7 @@ run(N, Case) ->
           per_satellite => [per_sat(Id, Events, Actual, T0, maps:get(Id, Start)) || Id <- Members],
           approvals => count_by(fun(A) -> maps:get(status, A) end, Approvals),
           unresolved => Unresolved,
-          escalations => catch maps:get(escalations, swarm_mgr:info(swarm_mgr:whereis(Cluster))),
+          escalations => catch maps:get(escalations, ese_mgr:info(ese_mgr:whereis(Cluster))),
           threatened_miss_m => #{without_maneuver => maps:get(miss_m, swarm_conjunction:closest(
                                      rv(maps:get(Threat, Start)), Obj, 0.0, float(W + 1800), 60.0)),
                                  actual => proplists:get_value(Threat, Actual)},
@@ -131,14 +131,14 @@ run(N, Case) ->
                                          || {I, K} <- lists:enumerate(eo_model:kinds())]),
           ok => Unresolved =:= [] andalso lists:min([M || {_, M} <- Actual]) >= ?TARGET_M * 0.95},
     io:format("== ~p: ~p~n", [Case, maps:with([unresolved, threatened_miss_m, cluster_actual_min_miss_m, ok, requests_to_eagent], R)]),
-    swarm_clock:stop(),
+    ese_clock:stop(),
     application:stop(swarm),
     [catch device_profiles:delete_profile(Id) || {Id, _} <- [{X, 0} || X <- Members]],
     R.
 
 %% the manager asks the satellite's eagent to make its part of the plan
 ask(Id, Cluster, Dir, D, Obj, T0, W, K) ->
-    #{sim_ns := Now} = swarm_clock:now(),
+    #{sim_ns := Now} = ese_clock:now(),
     ets:insert(ce, {Id, {asked, #{n => K, sim_min => (Now - T0) / ?S / 60, direction => Dir, duration_s => D}}}),
     ets:insert(ce_busy, {Id, agent}),
     Msg = iolist_to_binary(io_lib:format(
@@ -154,7 +154,7 @@ ask(Id, Cluster, Dir, D, Obj, T0, W, K) ->
         %% as pending instead of sending the new one)
         Conv = iolist_to_binary(io_lib:format("conj-~p-~p", [K, erlang:unique_integer([positive])])),
         Res = catch eagent_chat:chat(Id, Msg, #{requester => <<"cluster-manager">>, conversation => Conv}),
-        #{sim_ns := Done} = swarm_clock:now(),
+        #{sim_ns := Done} = ese_clock:now(),
         ets:insert(ce, {Id, {agent_run, #{n => K, wall_ms => now_ms() - Tw, sim_min_done => (Done - T0) / ?S / 60,
                                           answer => answer(Res)}}}),
         ets:delete(ce_busy, Id)
@@ -163,7 +163,7 @@ ask(Id, Cluster, Dir, D, Obj, T0, W, K) ->
 %% the operator, the manager's checks, until resolved or the cut-off
 loop(Case, Members, Cluster, Threat, Obj, T0, W, Seen, LastCheck) ->
     timer:sleep(250),
-    #{sim_ns := Now} = swarm_clock:now(),
+    #{sim_ns := Now} = ese_clock:now(),
     Seen1 = operator(Case, Members, Threat, Now, Seen, T0),
     Cut = T0 + (W - ?CUTOFF_S) * ?S,
     case Now - LastCheck >= ?VERIFY_S * ?S orelse Now >= Cut of
@@ -197,9 +197,9 @@ rejected(Id) -> [x || {_, {decided, #{decision := reject}}} <- ets:lookup(ce, Id
 escalate_once(Cluster, Id, W) ->
     case ets:lookup(ce, {escalated, Id}) of
         [] ->
-            #{sim_ns := Now} = swarm_clock:now(),
+            #{sim_ns := Now} = ese_clock:now(),
             ets:insert(ce, {{escalated, Id}, Now}),
-            catch swarm_mgr:escalate(swarm_mgr:whereis(Cluster),
+            catch ese_mgr:escalate(ese_mgr:whereis(Cluster),
                                      #{kind => conjunction_burn_rejected_by_owner, sats => [Id], tca_s => W});
         _ -> ok
     end.
@@ -207,10 +207,10 @@ escalate_once(Cluster, Id, W) ->
 busy(Id) ->
     ets:member(ce_busy, Id)
         orelse eagent_approvals:list(#{status => pending, instance => Id}) =/= []
-        orelse maps:get(active_burn, sat_owner:physics_state(swarm:whereis(Id))) =/= undefined.
+        orelse maps:get(active_burn, sat_owner:physics_state(ese:whereis(Id))) =/= undefined.
 
 predicted(Id, Obj, Left) ->
-    #{pos_m := R, vel_mps := V} = sat_owner:physics_state(swarm:whereis(Id)),
+    #{pos_m := R, vel_mps := V} = sat_owner:physics_state(ese:whereis(Id)),
     maps:get(miss_m, swarm_conjunction:closest({R, V}, Obj, 0.0, max(120.0, Left + 600), 60.0)).
 
 %% the operator decides each held write once its delay has passed
@@ -233,7 +233,7 @@ operator(Case, Members, Threat, Now, Seen, T0) ->
 
 per_sat(Id, Events, Actual, T0, Start) ->
     Mine = [E || {I, E} <- Events, I =:= Id],
-    #{propellant_kg := P} = sat_owner:physics_state(swarm:whereis(Id)),
+    #{propellant_kg := P} = sat_owner:physics_state(ese:whereis(Id)),
     _ = T0,
     #{sat => Id, actual_miss_m => proplists:get_value(Id, Actual),
       propellant_used_g => (maps:get(propellant_kg, Start) - P) * 1000,
@@ -241,8 +241,8 @@ per_sat(Id, Events, Actual, T0, Start) ->
       decisions => [X || {decided, X} <- Mine], no_plan => [X || {no_plan, X} <- Mine]}.
 
 state(Id) ->
-    L = swarm_limits:get(),
-    #{pos_m := R, vel_mps := V, mass_kg := M, propellant_kg := P} = sat_owner:physics_state(swarm:whereis(Id)),
+    L = ese_limits:get(),
+    #{pos_m := R, vel_mps := V, mass_kg := M, propellant_kg := P} = sat_owner:physics_state(ese:whereis(Id)),
     #{pos_m => R, vel_mps => V, mass_kg => M, propellant_kg => P, thrust_n => maps:get(thrust_n, L), isp_s => maps:get(isp_s, L)}.
 
 rv(#{pos_m := R, vel_mps := V}) -> {R, V}.
@@ -257,10 +257,10 @@ debris(#{pos_m := R, vel_mps := V}, Tca, Miss, Angle) ->
     {Ro, Vo0}.
 
 run_to(End) ->
-    #{sim_ns := Now} = swarm_clock:now(),
+    #{sim_ns := Now} = ese_clock:now(),
     case Now >= End of
         true -> ok;
-        false -> {ok, _} = swarm_clock:step(1), run_to(End)
+        false -> {ok, _} = ese_clock:step(1), run_to(End)
     end.
 
 answer({ok, #{reply := R}}) when is_binary(R) -> binary:part(R, 0, min(400, byte_size(R)));

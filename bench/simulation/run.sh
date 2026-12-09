@@ -15,7 +15,7 @@ write_manifest "$RUN"
 (cd "$REPO" && rebar3 compile >/dev/null)
 erlc -o "$RUN/ebin" "$HERE/sim_bench.erl"
 echo "==> $(git -C "$REPO" rev-parse --short HEAD), populations ${POPS[*]}, run in $RUN"
-# SSE_ERL_ARGS: more erl arguments, e.g. "-swarm metrics false"
+# SSE_ERL_ARGS: more erl arguments, e.g. "-ese metrics false"
 read -r -a EXTRA <<< "${SSE_ERL_ARGS:-}"
 guarded_run erl -noshell -pa "$RUN/ebin" -pa "$REPO"/_build/default/lib/*/ebin "${EXTRA[@]}" +P 4000000 \
     -eval '

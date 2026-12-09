@@ -58,9 +58,9 @@ helix(Ms) -> [M#{beta => A + math:pi() / 2} || #{alpha := A} = M <- Ms].
 run(N, Case) ->
     {ok, _} = application:ensure_all_started(swarm),
     {ok, _} = swarm_provision:run(#{target => N}),
-    {ok, C} = swarm_clock:start_link(#{run_id => atom_to_binary(Case), step_ns => ?STEP_S * ?S}), unlink(C),
-    {ok, _} = swarm_clock:step(1),
-    #{sim_ns := T0} = swarm_clock:now(),
+    {ok, C} = ese_clock:start_link(#{run_id => atom_to_binary(Case), step_ns => ?STEP_S * ?S}), unlink(C),
+    {ok, _} = ese_clock:step(1),
+    #{sim_ns := T0} = ese_clock:now(),
     %% the formation, apart from the constellation's clusters (no cluster manager)
     {Rc, Vc} = swarm_orbit:circular(600000.0, 0.9, 1.2, 0.0),
     Chief = <<"form-01-chief">>,
@@ -69,11 +69,11 @@ run(N, Case) ->
     Ms = members(Case),
     Spec = fun(Id, R, V) -> #{id => Id, shell => <<"F">>, plane => 0, cluster => 0, sim_ns => T0, pos_m => R, vel_mps => V,
                               mass_kg => 800.0, propellant_kg => 40.0, battery_wh => 3000.0, temp_k => 290.0} end,
-    {ok, _} = swarm:start_sat(Spec(Chief, Rc, Vc)),
+    {ok, _} = ese:start_entity(Spec(Chief, Rc, Vc)),
     [begin
          {Rho, RhoD} = swarm_formation:target(Nm, M, 0.0),
          {R, V} = swarm_relative:from_curv({Rc, Vc}, Rho, RhoD),
-         {ok, _} = swarm:start_sat(Spec(Id, R, V))
+         {ok, _} = ese:start_entity(Spec(Id, R, V))
      end || #{sat := Id} = M <- Ms],
     Prop0 = maps:from_list([{Id, prop(Id)} || #{sat := Id} <- Ms]),
     Steps = round(case Case of reconfig -> 96; _ -> 24 end * 3600 / ?STEP_S),
@@ -93,7 +93,7 @@ run(N, Case) ->
                     false -> Acc0#{events := [{K, reconfig_refused, Sep} | maps:get(events, Acc0)]}
                 end;
             {leader, Change} ->
-                ok = sat_owner:inject_fault(swarm:whereis(Chief0), propulsion),
+                ok = sat_owner:inject_fault(ese:whereis(Chief0), propulsion),
                 NewRef = <<"form-01-09">>,
                 Acc0#{chief := NewRef, ms := swarm_formation:rereference(Ms0, NewRef), lost => [Chief0],
                       events := [{K, chief_lost_new_reference, NewRef} | maps:get(events, Acc0)]};
@@ -105,8 +105,8 @@ run(N, Case) ->
             {From, To, K0, Len} -> swarm_formation:interpolate(From, To, (K - K0) / Len);
             none -> maps:get(ms, Acc)
         end,
-        {ok, _} = swarm_clock:step(1),
-        #{sim_ns := Now} = swarm_clock:now(),
+        {ok, _} = ese_clock:step(1),
+        #{sim_ns := Now} = ese_clock:now(),
         Tf = (Now - T0) / ?S,
         %% the disturbance
         Bs1 = case Disturb of
@@ -164,18 +164,18 @@ run(N, Case) ->
           error_series => [#{t_h => T / 3600, max_m => lists:max(maps:values(Es)), rms_m => rms(maps:values(Es))}
                            || #{t_s := T, errors := Es} <- Samples, round(T) rem 3600 < 600]},
     io:format("== ~p: ~p~n", [Case, maps:without([error_series], R)]),
-    swarm_clock:stop(),
+    ese_clock:stop(),
     application:stop(swarm),
     R.
 
-burning(Id) -> maps:get(active_burn, sat_owner:physics_state(swarm:whereis(Id))) =/= undefined.
+burning(Id) -> maps:get(active_burn, sat_owner:physics_state(ese:whereis(Id))) =/= undefined.
 
 state(Id) ->
-    #{pos_m := R, vel_mps := V} = sat_owner:physics_state(swarm:whereis(Id)), {R, V}.
-prop(Id) -> maps:get(propellant_kg, sat_owner:physics_state(swarm:whereis(Id))).
+    #{pos_m := R, vel_mps := V} = sat_owner:physics_state(ese:whereis(Id)), {R, V}.
+prop(Id) -> maps:get(propellant_kg, sat_owner:physics_state(ese:whereis(Id))).
 
 burn(Id, Dir, D) ->
-    Pid = swarm:whereis(Id),
+    Pid = ese:whereis(Id),
     #{state_version := V, manager_epoch := E, sim_ns := Now} = sat_owner:status(Pid),
     Cmd = iolist_to_binary(io_lib:format("form-~s-~p", [Id, erlang:unique_integer([positive])])),
     {St, Out} = sat_owner:command(Pid, #{command_id => Cmd, idempotency_key => Cmd, type => burn, source_epoch => E,

@@ -39,7 +39,7 @@
 plan(#{sats := Sats, object := Obj, tca_s := Tca, target_m := Target, horizon_s := H} = Req) ->
     Step = maps:get(step_s, Req, 60.0),
     Others = maps:get(others, Req, []),
-    MaxBurn = maps:get(max_burn_s, swarm_safety:policy()),
+    MaxBurn = maps:get(max_burn_s, ese_safety:policy()),
     %% the longest burn allowed, for the heaviest, weakest satellite of the cluster;
     %% and every burn ends two steps before the closest approach: a burn still
     %% running when the object passes cannot be judged by the coast after it

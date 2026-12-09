@@ -151,6 +151,24 @@ evening), console log and metrics. Runs that ended without a report are listed i
 | 2026-12-09 | 02:02:21 | starlink-supgp | 9771487 | [yes](starlink-supgp-20261209-020221/) |  | `{}` |
 | 2026-12-09 | 02:02:36 | starlink-catalog | a8080c4 | [yes](starlink-catalog-20261209-020236/) |  | `{}` |
 | 2026-12-09 | 03:44:42 | pqcf-reference | 92cb677 | [yes](pqcf-reference-20261209-034442/) |  | `{}` |
+| 2026-12-09 | 04:04:02 | pqcf-reference | 0c97590 | [yes](pqcf-reference-20261209-040402/) |  | `{}` |
+| 2026-12-09 | 04:13:56 | pqcf-reference | 85f0270 | [yes](pqcf-reference-20261209-041356/) |  | `{}` |
+| 2026-12-09 | 04:29:10 | pqcf-reference | d239f39 | [yes](pqcf-reference-20261209-042910/) |  | `{}` |
+| 2026-12-09 | 04:38:19 | light-owner | edf0e9f | [yes](light-owner-20261209-043819/) |  | `{"100000":{"bytes_per_owner":4235,"telemetry_updates_per_s":779630,"command_p50_us":82,"command_p99_us":986,"burns_verified":20000,"restart_p50_us":984}}` |
+| 2026-12-09 | 04:45:28 | pqcf-reference | 1a27bf0 | [yes](pqcf-reference-20261209-044528/) |  | `{}` |
+| 2026-12-09 | 04:57:03 | pqcf-reference | d4037c9 | [yes](pqcf-reference-20261209-045703/) |  | `{}` |
+| 2026-12-09 | 05:07:55 | pqcf-reference | 34da83b | [yes](pqcf-reference-20261209-050755/) |  | `{}` |
+| 2026-12-09 | 05:17:06 | light-owner | 378cce8 | [yes](light-owner-20261209-051706/) |  | `{"1000":{"bytes_per_owner":4132,"telemetry_updates_per_s":565931,"command_p50_us":89,"command_p99_us":1216,"burns_verified":1000,"restart_p50_us":1001}}` |
+| 2026-12-09 | 05:17:54 | pqcf-reference | e7566a7 | [yes](pqcf-reference-20261209-051754/) |  | `{}` |
+| 2026-12-09 | 05:28:54 | pqcf-reference | fccbcbc | [yes](pqcf-reference-20261209-052854/) |  | `{}` |
+| 2026-12-09 | 05:43:18 | pqcf-reference | ab86f9f | [yes](pqcf-reference-20261209-054318/) |  | `{}` |
+| 2026-12-09 | 05:59:35 | pqcf-reference | b4a7be1 | [yes](pqcf-reference-20261209-055935/) |  | `{}` |
+| 2026-12-09 | 12:18:17 | pqcf-reference | 28b0b6b+ | [yes](pqcf-reference-20261209-121817/) |  | `{}` |
+| 2026-12-09 | 12:27:50 | collision-eagent | 28b0b6b+ | [no](collision-eagent-20261209-122750/) |  | `{}` |
+| 2026-12-09 | 12:27:59 | collision-eagent | 28b0b6b+ | [yes](collision-eagent-20261209-122759/) |  | `{}` |
+| 2026-12-09 | 12:37:55 | pqcf-reference | ee6c820 | [yes](pqcf-reference-20261209-123755/) |  | `{}` |
+| 2026-12-09 | 12:47:08 | collision-eagent | ee6c820 | [yes](collision-eagent-20261209-124708/) |  | `{}` |
+| 2026-12-09 | 12:52:38 | pqcf-reference | 39fde0a | [yes](pqcf-reference-20261209-125238/) |  | `{}` |
 
 - `+` after the commit: the run was made with uncommitted changes in the working tree.
 - `≤` before the commit: a run from before the manifest existed; the commit is the latest one before the run

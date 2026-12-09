@@ -1,7 +1,7 @@
 # The hierarchy (Phase 0, step 4)
 
 The managers of [apps/swarm](../../apps/swarm): `swarm_provision` builds a constellation from the scenario
-profile, and `swarm_mgr` runs one process per cluster, plane and shell manager, plus the constellation
+profile, and `ese_mgr` runs one process per cluster, plane and shell manager, plus the constellation
 orchestrator.
 
 ```

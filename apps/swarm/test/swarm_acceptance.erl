@@ -43,30 +43,30 @@ run(Opts) ->
 
 scenario(N, Hours) ->
     application:load(swarm),
-    application:set_env(swarm, model_backend, {fake, 5}),
+    application:set_env(ese, model_backend, {fake, 5}),
     {ok, _} = application:ensure_all_started(swarm),
     P0 = erlang:system_info(process_count),
     {ok, Prov} = swarm_provision:run(#{target => N, planes_per_shell => 12, alt_jitter_km => 1.5,
                                        sat => #{mass_kg => 800.0, propellant_kg => 40.0, battery_wh => 3000.0,
                                                 temp_k => 290.0, thrust_n => 0.1, isp_s => 1500.0}}),
-    Ids = lists:sort([Id || {Id, _} <- ets:tab2list(swarm_owners)]),
+    Ids = lists:sort([Id || {Id, _} <- ets:tab2list(ese_owners)]),
     Membership = membership(Ids),
-    {ok, C} = swarm_clock:start_link(#{run_id => <<"acceptance">>, step_ns => 30 * ?S}), unlink(C),
-    {ok, _} = swarm_clock:step(1),                                   %% every cluster has an aggregate
+    {ok, C} = ese_clock:start_link(#{run_id => <<"acceptance">>, step_ns => 30 * ?S}), unlink(C),
+    {ok, _} = ese_clock:step(1),                                   %% every cluster has an aggregate
     %% a goal's deadline is when it must be delivered (within the command horizon,
     %% 1 h), not how long the objective lasts
     Deadline = 3600 * ?S,
-    {ok, SK} = swarm_mgr:run_goal(<<"s-S1">>, #{goal_id => <<"sk-560">>, deadline_sim_ns => Deadline,
+    {ok, SK} = ese_mgr:run_goal(<<"s-S1">>, #{goal_id => <<"sk-560">>, deadline_sim_ns => Deadline,
                                                 payload => #{goal_type => station_keeping, target_alt_km => 560.0,
                                                              tolerance_km => 0.5}}, 30_000),
-    {ok, FM} = swarm_mgr:run_goal(<<"s-S2">>, #{goal_id => <<"formation">>, deadline_sim_ns => Deadline,
+    {ok, FM} = ese_mgr:run_goal(<<"s-S2">>, #{goal_id => <<"formation">>, deadline_sim_ns => Deadline,
                                                 payload => #{goal_type => formation, tolerance_km => 0.3}}, 30_000),
     %% a satellite of shell S3: its thruster fails at 1 h
     Faulty = hd([Id || Id <- Ids, binary:match(Id, <<"sat-S3-">>) =/= nomatch]),
     Victim = hd([Id || Id <- Ids, binary:match(Id, <<"sat-S4-">>) =/= nomatch]),
     Steps = Hours * 120,
     ok = run_steps(119, fun(_) -> ok end),                            %% to 1 h
-    ok = sat_owner:inject_fault(swarm:whereis(Faulty), propulsion),
+    ok = sat_owner:inject_fault(ese:whereis(Faulty), propulsion),
     FaultEv = fault_evidence(Faulty, 4),
     Cmds = commands(lists:nth(N div 2, Ids)),
     Recov = recovery(Victim, Ids),
@@ -75,9 +75,9 @@ scenario(N, Hours) ->
     FMEv = formation(FM),
     FaultEnd = fault_end(Faulty, FaultEv),
     Metrics = metrics(N),
-    Final = lists:sort([{Id, sat_owner:physics_state(swarm:whereis(Id))} || Id <- Ids]),
-    Quarantined = swarm_keeper:quarantined(),
-    swarm_clock:stop(),
+    Final = lists:sort([{Id, sat_owner:physics_state(ese:whereis(Id))} || Id <- Ids]),
+    Quarantined = ese_keeper:quarantined(),
+    ese_clock:stop(),
     application:stop(swarm),
     P1 = erlang:system_info(process_count),
     Create = #{pass => maps:get(satellites, Prov) =:= N andalso P1 =< P0,
@@ -90,14 +90,14 @@ scenario(N, Hours) ->
              {metrics, Metrics}]}.
 
 run_steps(0, _) -> ok;
-run_steps(K, F) -> {ok, T} = swarm_clock:step(1), F(T), run_steps(K - 1, F).
+run_steps(K, F) -> {ok, T} = ese_clock:step(1), F(T), run_steps(K - 1, F).
 
 %% -- 2 ------------------------------------------------------------------------------
 
 membership(Ids) ->
     Bad = [Id || Id <- Ids,
-                 #{cluster_mgr := M, manager_epoch := E, state_version := V} <- [sat_owner:status(swarm:whereis(Id))],
-                 not (is_integer(V) andalso E =:= 1 andalso is_pid(swarm_mgr:whereis(M)))],
+                 #{cluster_mgr := M, manager_epoch := E, state_version := V} <- [sat_owner:status(ese:whereis(Id))],
+                 not (is_integer(V) andalso E =:= 1 andalso is_pid(ese_mgr:whereis(M)))],
     #{pass => length(lists:usort(Ids)) =:= length(Ids) andalso Bad =:= [], satellites => length(Ids),
       unique_ids => length(lists:usort(Ids)), without_valid_membership => length(Bad)}.
 
@@ -115,9 +115,9 @@ station_keeping(GoalCounts, Ids) ->
       note => <<"mean altitude: semi-major axis minus the Earth's radius; checked within the tolerance plus 50 m">>}.
 
 formation(GoalCounts) ->
-    Clusters = [Id || {Id, _} <- ets:tab2list(swarm_managers), binary:match(Id, <<"c-S2-">>) =/= nomatch],
+    Clusters = [Id || {Id, _} <- ets:tab2list(ese_managers), binary:match(Id, <<"c-S2-">>) =/= nomatch],
     Spreads = [Max - Min || Cl <- Clusters,
-                            #{latest := {_, #{alt_min_km := Min, alt_max_km := Max}, _}} <- [swarm_mgr:info(Cl)]],
+                            #{latest := {_, #{alt_min_km := Min, alt_max_km := Max}, _}} <- [ese_mgr:info(Cl)]],
     #{pass => maps:get(accepted, GoalCounts) > 0 andalso Spreads =/= [] andalso lists:max(Spreads) =< 2 * 0.3 + 0.1,
       goal => GoalCounts, clusters => length(Clusters), spread_max_km => lists:max(Spreads),
       spread_mean_km => lists:sum(Spreads) / length(Spreads),
@@ -125,27 +125,27 @@ formation(GoalCounts) ->
 
 %% mean altitude: semi-major axis minus the Earth's radius, as the procedure uses
 alt(Id) ->
-    #{pos_m := R, vel_mps := V} = sat_owner:physics_state(swarm:whereis(Id)),
+    #{pos_m := R, vel_mps := V} = sat_owner:physics_state(ese:whereis(Id)),
     (-swarm_orbit:mu() / (2 * swarm_orbit:energy(R, V)) - swarm_orbit:earth_radius()) / 1000.0.
 
 ecc(Id) ->
-    #{pos_m := R, vel_mps := V} = sat_owner:physics_state(swarm:whereis(Id)),
+    #{pos_m := R, vel_mps := V} = sat_owner:physics_state(ese:whereis(Id)),
     maps:get(e, swarm_orbit:elements(R, V)).
 
 %% -- 4 ------------------------------------------------------------------------------
 
 fault_evidence(Id, K) ->
     _ = run_steps(K, fun(_) -> ok end),
-    #{alerts := Alerts, lifecycle := L, cluster_mgr := M} = sat_owner:status(swarm:whereis(Id)),
+    #{alerts := Alerts, lifecycle := L, cluster_mgr := M} = sat_owner:status(ese:whereis(Id)),
     #{alerts => Alerts, lifecycle => L, cluster => M}.
 
 fault_end(Id, #{alerts := Alerts, lifecycle := L, cluster := M}) ->
-    Pid = swarm:whereis(Id),
+    Pid = ese:whereis(Id),
     #{state_version := V, sim_ns := Now} = sat_owner:status(Pid),
     Cmd = sat_owner:command(Pid, #{command_id => <<"after-fault">>, idempotency_key => <<"after-fault">>,
                                    type => burn, expected_state_version => V, source_epoch => 1,
                                    deadline_sim_ns => Now + 60 * ?S, payload => #{direction => prograde, duration_s => 60}}),
-    Incident = case swarm_mgr:info(M) of
+    Incident = case ese_mgr:info(M) of
         #{incident := I} when is_map(I) -> I;
         #{last_incident := I} when is_map(I) -> I;
         _ -> undefined
@@ -162,7 +162,7 @@ fault_end(Id, #{alerts := Alerts, lifecycle := L, cluster := M}) ->
 %% -- 5 ------------------------------------------------------------------------------
 
 commands(Id) ->
-    Pid = swarm:whereis(Id),
+    Pid = ese:whereis(Id),
     #{state_version := V, sim_ns := Now} = sat_owner:status(Pid),
     Env = fun(Key, Ver, Dl) -> #{command_id => Key, idempotency_key => Key, type => burn, expected_state_version => Ver,
                                  source_epoch => 1, deadline_sim_ns => Dl,
@@ -171,7 +171,7 @@ commands(Id) ->
     {rejected, #{reason_codes := Expired}} = sat_owner:command(Pid, Env(<<"expired">>, V, Now - 1)),
     First = sat_owner:command(Pid, Env(<<"once">>, V, Now + 600 * ?S)),
     Again = sat_owner:command(Pid, Env(<<"once">>, V, Now + 600 * ?S)),
-    {ok, _} = swarm_clock:step(2),
+    {ok, _} = ese_clock:step(2),
     #{propellant_kg := P1} = sat_owner:physics_state(Pid),
     Third = sat_owner:command(Pid, Env(<<"once">>, V, Now + 600 * ?S)),
     #{propellant_kg := P2} = sat_owner:physics_state(Pid),
@@ -184,21 +184,21 @@ commands(Id) ->
 %% -- 6 ------------------------------------------------------------------------------
 
 recovery(Id, Ids) ->
-    Others = [{O, swarm:whereis(O)} || O <- lists:sublist(Ids, 200), O =/= Id],
-    Old = swarm:whereis(Id),
+    Others = [{O, ese:whereis(O)} || O <- lists:sublist(Ids, 200), O =/= Id],
+    Old = ese:whereis(Id),
     exit(Old, kill),
-    wait(fun() -> case swarm:whereis(Id) of P when is_pid(P) -> P =/= Old andalso is_process_alive(P); _ -> false end end),
-    {ok, _} = swarm_clock:step(1),
-    #{sim_ns := T} = swarm_clock:now(),
-    #{sim_ns := Ts} = sat_owner:physics_state(swarm:whereis(Id)),
-    Changed = [O || {O, P} <- Others, swarm:whereis(O) =/= P],
-    #{pass => Ts =:= T andalso Changed =:= [] andalso not lists:keymember(Id, 1, swarm_keeper:quarantined()),
+    wait(fun() -> case ese:whereis(Id) of P when is_pid(P) -> P =/= Old andalso is_process_alive(P); _ -> false end end),
+    {ok, _} = ese_clock:step(1),
+    #{sim_ns := T} = ese_clock:now(),
+    #{sim_ns := Ts} = sat_owner:physics_state(ese:whereis(Id)),
+    Changed = [O || {O, P} <- Others, ese:whereis(O) =/= P],
+    #{pass => Ts =:= T andalso Changed =:= [] andalso not lists:keymember(Id, 1, ese_keeper:quarantined()),
       satellite => Id, caught_up_with_clock => Ts =:= T, unrelated_owners_changed => length(Changed)}.
 
 %% -- 7 ------------------------------------------------------------------------------
 
 metrics(N) ->
-    #{classes := C, node := Node, latency_us := L} = swarm_metrics:snapshot(),
+    #{classes := C, node := Node, latency_us := L} = ese_metrics:snapshot(),
     Classes = [owners, cluster_managers, plane_managers, shell_managers, orchestrator, steppers, safety_shards,
                model_gate, clock],
     Missing = [K || K <- Classes, maps:get(count, maps:get(K, C, #{}), 0) =:= 0],

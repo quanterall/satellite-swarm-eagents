@@ -25,7 +25,7 @@ owner_test_() ->
       fun hot_state_within_cap/0]}.
 
 start(Id) ->
-    {ok, Pid} = swarm:start_sat(?SPEC(Id)),
+    {ok, Pid} = ese:start_entity(?SPEC(Id)),
     Pid.
 
 cmd(Pid, Key, Type, Payload) ->
@@ -36,7 +36,7 @@ cmd(Pid, Key, Type, Payload) ->
 
 starts_active_and_registered() ->
     Pid = start(<<"sat-a">>),
-    ?assertEqual(Pid, swarm:whereis(<<"sat-a">>)),
+    ?assertEqual(Pid, ese:whereis(<<"sat-a">>)),
     ?assertMatch(#{lifecycle := active, state_version := 0, alerts := []}, sat_owner:status(Pid)).
 
 telemetry_raises_and_clears_alerts() ->
@@ -123,8 +123,8 @@ invalid_state_holds_safe() ->
 %% one live owner per satellite id; a dead one is replaced
 one_owner_per_id() ->
     Pid = start(<<"sat-u">>),
-    ?assertMatch({error, {already_running, _}}, swarm:start_sat(?SPEC(<<"sat-u">>))),
-    ?assertEqual(Pid, swarm:whereis(<<"sat-u">>)).
+    ?assertMatch({error, {already_running, _}}, ese:start_entity(?SPEC(<<"sat-u">>))),
+    ?assertEqual(Pid, ese:whereis(<<"sat-u">>)).
 
 %% telemetry is sensors only, and a late sample never overwrites newer state
 telemetry_is_sensors_and_never_late() ->
@@ -182,16 +182,16 @@ repeated_step_is_a_no_op() ->
     ?assertEqual(St, sat_owner:physics_state(Pid)).
 
 crash_restarts_only_that_owner() ->
-    Others = [{Id, swarm:whereis(Id)} || Id <- [<<"sat-a">>, <<"sat-b">>, <<"sat-c">>]],
+    Others = [{Id, ese:whereis(Id)} || Id <- [<<"sat-a">>, <<"sat-b">>, <<"sat-c">>]],
     Pid = start(<<"sat-f">>),
-    N = swarm:count(),
+    N = ese:count(),
     exit(Pid, kill),
-    wait(fun() -> case swarm:whereis(<<"sat-f">>) of P when is_pid(P) -> P =/= Pid; _ -> false end end, 100),
-    New = swarm:whereis(<<"sat-f">>),
+    wait(fun() -> case ese:whereis(<<"sat-f">>) of P when is_pid(P) -> P =/= Pid; _ -> false end end, 100),
+    New = ese:whereis(<<"sat-f">>),
     ?assertNotEqual(Pid, New),
     ?assertMatch(#{lifecycle := active, state_version := 0}, sat_owner:status(New)),
-    ?assertEqual(Others, [{Id, swarm:whereis(Id)} || {Id, _} <- Others]),
-    ?assertEqual(N, swarm:count()).
+    ?assertEqual(Others, [{Id, ese:whereis(Id)} || {Id, _} <- Others]),
+    ?assertEqual(N, ese:count()).
 
 hot_state_within_cap() ->
     Pid = start(<<"sat-g">>),

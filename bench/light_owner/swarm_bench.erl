@@ -30,7 +30,7 @@ main([Out | StepArgs]) ->
     Report = #{otp_release => list_to_binary(erlang:system_info(otp_release)),
                schedulers => erlang:system_info(schedulers_online),
                system_architecture => list_to_binary(erlang:system_info(system_architecture)),
-               partitions => swarm:partitions(),
+               partitions => ese:partitions(),
                baseline => Base,
                steps => Results},
     ok = file:write_file(Out, json(Report)),
@@ -42,12 +42,12 @@ step(N, Have, Base) ->
     StartUs = now_us() - T0,
     garbage_collect_all(),
     After = snapshot(),
-    Hot = [byte_size(sat_owner:hot_state(swarm:whereis(id(I)))) || I <- sample(N, 1000)],
+    Hot = [byte_size(sat_owner:hot_state(ese:whereis(id(I)))) || I <- sample(N, 1000)],
     Tel = telemetry_round(N),
     Cmd = commands(N, min(N, 20000), 64),
     Verified = verify_burns(N, min(N, 20000)),
     Rec = recovery(N, 20),            %% while the clock still runs: restored owners catch up with it
-    swarm_clock:stop(),
+    ese_clock:stop(),
     R = #{instances => N,
           start_us_per_owner => StartUs / max(1, N - Have),
           per_owner_bytes => per(Base, After, N),
@@ -73,7 +73,7 @@ spec(I) ->
 
 start_range(From, To) when From > To -> ok;
 start_range(From, To) ->
-    {ok, _} = swarm:start_sat(spec(From)),
+    {ok, _} = ese:start_entity(spec(From)),
     start_range(From + 1, To).
 
 sample(N, K) when N =< K -> lists:seq(1, N);
@@ -82,14 +82,14 @@ sample(N, K) -> [1 + (I * (N div K)) rem N || I <- lists:seq(0, K - 1)].
 %% -- telemetry: every owner once, one worker per partition ---------------------------
 
 telemetry_round(N) ->
-    P = swarm:partitions(),
-    Groups = maps:groups_from_list(fun(I) -> swarm:partition(id(I)) end, lists:seq(1, N)),
+    P = ese:partitions(),
+    Groups = maps:groups_from_list(fun(I) -> ese:partition(id(I)) end, lists:seq(1, N)),
     Sim = 30_000_000_000,
     Watch = spawn_link(fun() -> watch_mailboxes(0) end),
     T0 = now_us(),
     Self = self(),
     [spawn_link(fun() ->
-         [ok = sat_owner:telemetry_sync(swarm:whereis(id(I)), #{sim_ns => Sim, battery_wh => 2900.0})
+         [ok = sat_owner:telemetry_sync(ese:whereis(id(I)), #{sim_ns => Sim, battery_wh => 2900.0})
           || I <- Is],
          Self ! done
      end) || {_, Is} <- maps:to_list(Groups)],
@@ -103,7 +103,7 @@ telemetry_round(N) ->
 watch_mailboxes(Peak) ->
     receive {stop, From} -> From ! {peak, Peak}
     after 50 ->
-        Ids = [swarm:whereis(id(I)) || I <- lists:seq(1, min(swarm:count(), 200))],
+        Ids = [ese:whereis(id(I)) || I <- lists:seq(1, min(ese:count(), 200))],
         M = lists:max([0 | [L || P <- Ids, is_pid(P), {message_queue_len, L} <- [erlang:process_info(P, message_queue_len)]]]),
         watch_mailboxes(max(Peak, M))
     end.
@@ -127,7 +127,7 @@ commands(N, K, Clients) ->
 %% A real burn: 60 s prograde, through the owner's checks, the Safety
 %% Validator and the store. Its effect is checked afterwards (verify_burns/2).
 one_command(I) ->
-    Pid = swarm:whereis(id(I)),
+    Pid = ese:whereis(id(I)),
     #{state_version := V, sim_ns := Now} = sat_owner:status(Pid),
     Env = burn_env(I, V, Now, step_tag()),
     T0 = now_us(),
@@ -137,7 +137,7 @@ one_command(I) ->
     {Lat, Status}.
 
 %% the population being measured, so each step's burns have keys of their own
-step_tag() -> integer_to_binary(swarm:count()).
+step_tag() -> integer_to_binary(ese:count()).
 
 burn_env(I, V, Now, Tag) ->
     Key = <<"bench-burn-", Tag/binary, "-", (integer_to_binary(I))/binary>>,
@@ -150,21 +150,21 @@ burn_env(I, V, Now, Tag) ->
 %% command again is a duplicate; and two more steps use nothing more.
 verify_burns(N, K) ->
     Ids = sample(N, K),
-    #{thrust_n := T, isp_s := Isp} = swarm_limits:get(),
+    #{thrust_n := T, isp_s := Isp} = ese_limits:get(),
     Use = T / (Isp * 9.80665) * 60,
-    Prop = fun(I) -> maps:get(propellant_kg, sat_owner:physics_state(swarm:whereis(id(I)))) end,
+    Prop = fun(I) -> maps:get(propellant_kg, sat_owner:physics_state(ese:whereis(id(I)))) end,
     Before = [Prop(I) || I <- Ids],
     %% a clock starting where the owners are (an earlier population's steps moved them on)
-    Start = lists:max([maps:get(sim_ns, sat_owner:status(swarm:whereis(id(I)))) || I <- Ids]),
-    {ok, C} = swarm_clock:start_link(#{run_id => <<"bench-verify">>, step_ns => 30_000_000_000, start_ns => Start}),
+    Start = lists:max([maps:get(sim_ns, sat_owner:status(ese:whereis(id(I)))) || I <- Ids]),
+    {ok, C} = ese_clock:start_link(#{run_id => <<"bench-verify">>, step_ns => 30_000_000_000, start_ns => Start}),
     unlink(C),
-    {ok, _} = swarm_clock:step(3),
+    {ok, _} = ese_clock:step(3),
     After = [Prop(I) || I <- Ids],
     Burned = length([x || {B, A} <- lists:zip(Before, After), abs((B - A) - Use) < 1.0e-9]),
     Tag = step_tag(),
-    Dups = length([x || I <- Ids, {duplicate, _} <- [sat_owner:command(swarm:whereis(id(I)), burn_env(I, 0, 0, Tag))]]),
-    {ok, _} = swarm_clock:step(2),
-    Again = [maps:get(propellant_kg, sat_owner:physics_state(swarm:whereis(id(I)))) || I <- Ids],
+    Dups = length([x || I <- Ids, {duplicate, _} <- [sat_owner:command(ese:whereis(id(I)), burn_env(I, 0, 0, Tag))]]),
+    {ok, _} = ese_clock:step(2),
+    Again = [maps:get(propellant_kg, sat_owner:physics_state(ese:whereis(id(I)))) || I <- Ids],
     #{commanded => length(Ids), burned_exactly_once => Burned, repeated_answered_duplicate => Dups,
       no_second_effect => length([x || {A, B} <- lists:zip(After, Again), A == B]),
       propellant_per_burn_kg => Use}.
@@ -172,23 +172,23 @@ verify_burns(N, K) ->
 %% -- recovery: kill owners, time until found again ----------------------------------------
 
 recovery(N, K) ->
-    Others = [{id(I), swarm:whereis(id(I))} || I <- sample(N, 500)],
+    Others = [{id(I), ese:whereis(id(I))} || I <- sample(N, 500)],
     Victims = [id(I) || I <- sample(N, K)],
     Times = [kill_and_wait(Id) || Id <- Victims],
-    Changed = [Id || {Id, Pid} <- Others, not lists:member(Id, Victims), swarm:whereis(Id) =/= Pid],
+    Changed = [Id || {Id, Pid} <- Others, not lists:member(Id, Victims), ese:whereis(Id) =/= Pid],
     Sorted = lists:sort(Times),
     #{killed => K, restart_us => #{p50 => pct(Sorted, 50), max => lists:last(Sorted)},
-      unrelated_owners_changed => length(Changed), population_after => swarm:count()}.
+      unrelated_owners_changed => length(Changed), population_after => ese:count()}.
 
 kill_and_wait(Id) ->
-    Pid = swarm:whereis(Id),
+    Pid = ese:whereis(Id),
     T0 = now_us(),
     exit(Pid, kill),
     wait_new(Id, Pid),
     now_us() - T0.
 
 wait_new(Id, Old) ->
-    case swarm:whereis(Id) of
+    case ese:whereis(Id) of
         P when is_pid(P), P =/= Old -> ok;
         _ -> erlang:yield(), wait_new(Id, Old)
     end.

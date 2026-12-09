@@ -13,17 +13,17 @@ model_test_() ->
 
 start(Env) ->
     application:load(swarm),
-    [application:set_env(swarm, K, V) || {K, V} <- maps:to_list(Env)],
+    [application:set_env(ese, K, V) || {K, V} <- maps:to_list(Env)],
     {ok, _} = application:ensure_all_started(swarm).
 
 stop() ->
-    catch swarm_clock:stop(),
+    catch ese_clock:stop(),
     application:stop(swarm),
-    [application:unset_env(swarm, K) || K <- [model_budget, model_backend, model_log, model_mode]].
+    [application:unset_env(ese, K) || K <- [model_budget, model_backend, model_log, model_mode]].
 
 ask(Level, Key, T, Deadline) ->
     Ref = make_ref(),
-    swarm_model:ask(Level, #{key => Key, prompt => <<"p-", Key/binary>>, sim_ns => T, deadline_ms => Deadline},
+    ese_model:ask(Level, #{key => Key, prompt => <<"p-", Key/binary>>, sim_ns => T, deadline_ms => Deadline},
                     <<"rules">>, self(), Ref),
     Ref.
 
@@ -42,7 +42,7 @@ budget_spends_and_refills_with_sim_time() ->
     %% half a simulated minute gives one call back; a whole minute, two (not more)
     #{path := model} = result(ask(cluster, <<"k4">>, 30 * ?S, 5000)),
     #{path := no_model} = result(ask(cluster, <<"k5">>, 30 * ?S, 5000)),
-    #{cluster := #{asked := 5, model := 3, {no_model, budget_exhausted} := 2}} = swarm_model:stats().
+    #{cluster := #{asked := 5, model := 3, {no_model, budget_exhausted} := 2}} = ese_model:stats().
 
 concurrency_queue_and_deadline() ->
     start(#{model_backend => {fake, 300}, model_budget => #{cluster => #{per_sim_minute => 100, concurrent => 1, queue => 2}}}),
@@ -59,26 +59,26 @@ concurrency_queue_and_deadline() ->
 one_analysis_per_cluster_incident() ->
     start(#{model_backend => {fake, 20}}),
     {ok, _} = swarm_provision:run(#{target => 600, planes_per_shell => 10, cluster_size => 10}),
-    {ok, C} = swarm_clock:start_link(#{run_id => <<"m">>, step_ns => 30 * ?S}), unlink(C),
-    {ok, _} = swarm_clock:step(1),
+    {ok, C} = ese_clock:start_link(#{run_id => <<"m">>, step_ns => 30 * ?S}), unlink(C),
+    {ok, _} = ese_clock:step(1),
     Cl = <<"c-S1-00-0000">>,
-    InCluster = [Id || {Id, P} <- ets:tab2list(swarm_owners), maps:get(cluster_mgr, sat_owner:status(P)) =:= Cl],
+    InCluster = [Id || {Id, P} <- ets:tab2list(ese_owners), maps:get(cluster_mgr, sat_owner:status(P)) =:= Cl],
     ?assertEqual(10, length(InCluster)),
     Other = <<"sat-S4-03-00002">>,
-    [ok = sat_owner:telemetry_sync(swarm:whereis(Id), #{sim_ns => 30 * ?S, battery_wh => 100.0})
+    [ok = sat_owner:telemetry_sync(ese:whereis(Id), #{sim_ns => 30 * ?S, battery_wh => 100.0})
      || Id <- [Other | InCluster]],
-    {ok, _} = swarm_clock:step(2),
+    {ok, _} = ese_clock:step(2),
     wait(fun() -> analysed(Cl) andalso analysed(<<"c-S4-03-0000">>) end, 200),
     #{incident := #{path := model, degraded := 10, analysis := <<"Analysis (fake model): ", _/binary>>}, incidents := 1} =
-        swarm_mgr:info(Cl),
-    #{incident := #{degraded := 1}, incidents := 1} = swarm_mgr:info(<<"c-S4-03-0000">>),
-    #{cluster := #{asked := 2, model := 2}} = swarm_model:stats(),
+        ese_mgr:info(Cl),
+    #{incident := #{degraded := 1}, incidents := 1} = ese_mgr:info(<<"c-S4-03-0000">>),
+    #{cluster := #{asked := 2, model := 2}} = ese_model:stats(),
     %% healthy again: the incident closes; no new question
-    [ok = sat_owner:telemetry_sync(swarm:whereis(Id), #{sim_ns => 90 * ?S, battery_wh => 3000.0}) || Id <- InCluster],
-    {ok, _} = swarm_clock:step(1),
-    wait(fun() -> maps:get(incident, swarm_mgr:info(Cl)) =:= undefined end, 200),
-    #{last_incident := #{closed_sim_ns := _}} = swarm_mgr:info(Cl),
-    #{cluster := #{asked := 2}} = swarm_model:stats().
+    [ok = sat_owner:telemetry_sync(ese:whereis(Id), #{sim_ns => 90 * ?S, battery_wh => 3000.0}) || Id <- InCluster],
+    {ok, _} = ese_clock:step(1),
+    wait(fun() -> maps:get(incident, ese_mgr:info(Cl)) =:= undefined end, 200),
+    #{last_incident := #{closed_sim_ns := _}} = ese_mgr:info(Cl),
+    #{cluster := #{asked := 2}} = ese_model:stats().
 
 %% DET-002: a replay answers from the record; the model is never asked
 replay_answers_from_the_record() ->
@@ -87,15 +87,15 @@ replay_answers_from_the_record() ->
     Run = fun(Env) ->
         start(Env#{model_log => Log}),
         {ok, _} = swarm_provision:run(#{target => 600, planes_per_shell => 10, cluster_size => 10}),
-        {ok, C} = swarm_clock:start_link(#{run_id => <<"r">>, step_ns => 30 * ?S}), unlink(C),
-        {ok, _} = swarm_clock:step(1),
-        [ok = sat_owner:telemetry_sync(swarm:whereis(Id), #{sim_ns => 30 * ?S, battery_wh => 100.0})
+        {ok, C} = ese_clock:start_link(#{run_id => <<"r">>, step_ns => 30 * ?S}), unlink(C),
+        {ok, _} = ese_clock:step(1),
+        [ok = sat_owner:telemetry_sync(ese:whereis(Id), #{sim_ns => 30 * ?S, battery_wh => 100.0})
          || Id <- [<<"sat-S2-05-00001">>, <<"sat-S6-09-00004">>]],
-        {ok, _} = swarm_clock:step(1),
+        {ok, _} = ese_clock:step(1),
         Cls = [<<"c-S2-05-0000">>, <<"c-S6-09-0000">>],
         wait(fun() -> lists:all(fun analysed/1, Cls) end, 200),
-        A = [maps:with([id, analysis], maps:get(incident, swarm_mgr:info(Cl))) || Cl <- Cls],
-        St = swarm_model:stats(),
+        A = [maps:with([id, analysis], maps:get(incident, ese_mgr:info(Cl))) || Cl <- Cls],
+        St = ese_model:stats(),
         stop(),
         {A, St}
     end,
@@ -108,7 +108,7 @@ replay_answers_from_the_record() ->
     file:del_dir_r(filename:dirname(Log)).
 
 analysed(Cl) ->
-    case swarm_mgr:info(Cl) of
+    case ese_mgr:info(Cl) of
         #{incident := #{analysis := A}} -> A =/= pending;
         _ -> false
     end.

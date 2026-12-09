@@ -1,9 +1,9 @@
 {application, swarm,
- [{description, "satellite-swarm-eagents: one light owner process per simulated satellite"},
-  {vsn, "0.7.0"},
-  {registered, [swarm_sup]},
+ [{description, "satellite-swarm-eagents: simulated satellites as eSE's domain"},
+  {vsn, "0.8.0"},
+  {registered, []},
   {mod, {swarm_app, []}},
-  {applications, [kernel, stdlib, crypto]},
-  {env, [{partitions, 64}]},
+  {applications, [kernel, stdlib, crypto, ese]},
+  {env, []},
   {licenses, ["Apache-2.0"]}
  ]}.

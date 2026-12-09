@@ -1,7 +1,7 @@
 # The Safety Validator under load (Phase 0, step 5)
 
 Every burn goes through the Safety Validator. This harness sends burn bursts through the whole path: the
-owner's own checks, the validator shard (`swarm_safety_shard`), the decision (`swarm_safety`) and the
+owner's own checks, the validator shard (`ese_safety_shard`), the decision (`ese_safety`) and the
 audit record.
 
 ```

@@ -72,3 +72,16 @@
 {"utc": "2026-12-08T19:33:00+00:00", "commit": "fd2aa12", "uncommitted_changes": true, "scope": "all", "passed": 137, "failed": 0, "failing": [], "exit_code": 0, "seconds": 42}
 {"utc": "2026-12-08T20:00:35+00:00", "commit": "5e584ff", "uncommitted_changes": false, "scope": "all", "passed": 138, "failed": 0, "failing": [], "exit_code": 0, "seconds": 42}
 {"utc": "2026-12-09T01:44:42+00:00", "commit": "92cb677", "uncommitted_changes": false, "scope": "all", "passed": 138, "failed": 0, "failing": [], "exit_code": 0, "seconds": 42}
+{"utc": "2026-12-09T02:04:02+00:00", "commit": "0c97590", "uncommitted_changes": false, "scope": "all", "passed": 137, "failed": 1, "failing": ["swarm_recovery_test:physics_failure_is_quarantined"], "exit_code": 1, "seconds": 41}
+{"utc": "2026-12-09T02:13:56+00:00", "commit": "85f0270", "uncommitted_changes": true, "scope": "all", "passed": 138, "failed": 0, "failing": [], "exit_code": 0, "seconds": 41}
+{"utc": "2026-12-09T02:29:10+00:00", "commit": "d239f39", "uncommitted_changes": true, "scope": "all", "passed": 138, "failed": 0, "failing": [], "exit_code": 0, "seconds": 42}
+{"utc": "2026-12-09T02:45:28+00:00", "commit": "1a27bf0", "uncommitted_changes": false, "scope": "all", "passed": 138, "failed": 0, "failing": [], "exit_code": 0, "seconds": 42}
+{"utc": "2026-12-09T02:57:03+00:00", "commit": "d4037c9", "uncommitted_changes": false, "scope": "all", "passed": 127, "failed": 11, "failing": ["erlang:map_get", "swarm_api_test:collision_resolved", "swarm_api_test:collision_returns", "swarm_api_test:formation_relocates", "swarm_api_test:formations_kept", "swarm_api_test:reference_lost", "swarm_api_test:sigma_grows_with_lead", "swarm_api_test:train_keeps_running", "swarm_api_test:wait_metrics", "swarm_model_test:budget_spends_and_refills_with_sim_time", "swarm_model_test:concurrency_queue_and_deadline"], "exit_code": 1, "seconds": 21}
+{"utc": "2026-12-09T03:07:55+00:00", "commit": "34da83b", "uncommitted_changes": true, "scope": "all", "passed": 138, "failed": 0, "failing": [], "exit_code": 0, "seconds": 42}
+{"utc": "2026-12-09T03:17:54+00:00", "commit": "e7566a7", "uncommitted_changes": false, "scope": "all", "passed": 138, "failed": 0, "failing": [], "exit_code": 0, "seconds": 42}
+{"utc": "2026-12-09T03:28:54+00:00", "commit": "fccbcbc", "uncommitted_changes": false, "scope": "all", "passed": 138, "failed": 0, "failing": [], "exit_code": 0, "seconds": 42}
+{"utc": "2026-12-09T03:43:18+00:00", "commit": "ab86f9f", "uncommitted_changes": false, "scope": "all", "passed": 138, "failed": 0, "failing": [], "exit_code": 0, "seconds": 42}
+{"utc": "2026-12-09T03:59:35+00:00", "commit": "b4a7be1", "uncommitted_changes": false, "scope": "all", "passed": 138, "failed": 0, "failing": [], "exit_code": 0, "seconds": 42}
+{"utc": "2026-12-09T10:18:17+00:00", "commit": "28b0b6b", "uncommitted_changes": true, "scope": "all", "passed": 138, "failed": 0, "failing": [], "exit_code": 0, "seconds": 43}
+{"utc": "2026-12-09T10:37:55+00:00", "commit": "ee6c820", "uncommitted_changes": false, "scope": "all", "passed": 138, "failed": 0, "failing": [], "exit_code": 0, "seconds": 42}
+{"utc": "2026-12-09T10:52:38+00:00", "commit": "39fde0a", "uncommitted_changes": false, "scope": "all", "passed": 138, "failed": 0, "failing": [], "exit_code": 0, "seconds": 43}

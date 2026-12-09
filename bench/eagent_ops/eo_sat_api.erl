@@ -13,7 +13,7 @@
 
 init(Req0, State) ->
     Id = cowboy_req:binding(id, Req0),
-    {Code, Body, Req} = case {cowboy_req:method(Req0), cowboy_req:binding(op, Req0), swarm:whereis(Id)} of
+    {Code, Body, Req} = case {cowboy_req:method(Req0), cowboy_req:binding(op, Req0), ese:whereis(Id)} of
         {_, _, undefined} -> {404, #{error => unknown_satellite}, Req0};
         {<<"GET">>, <<"status">>, Pid} -> {200, sat_owner:status(Pid), Req0};
         {<<"POST">>, <<"commands">>, Pid} ->

@@ -8,10 +8,9 @@ first. The owners are of two kinds: a light owner process per satellite, and, on
 [eagent](https://github.com/quanterall/eagent) instance as the satellite's owner agent.
 
 The engine is **eSE, the eagent Swarm Engine**: the swarm, its owners and managers, the physics and the operations,
-with an HTTP interface (`apps/swarm`, `apps/swarm_api`).
-
-**Simulation only.** Nothing here can command a real spacecraft, ground station or satellite network, and nothing
-will.
+with an HTTP interface. eSE itself, in its own repository
+([eagent-swarm-engine](https://github.com/quanterall/eagent-swarm-engine), a dependency here), is for any kind of entity; the satellites are its first domain
+(`apps/swarm`), and the HTTP interface is theirs (`apps/swarm_api`).
 
 ## Demo
 
@@ -145,19 +144,22 @@ ENGINE_NETWORK=<docker network> deploy/engine.sh                                
 
 ## What the code is
 
-- **`apps/swarm`**, the engine:
-  - `sat_owner`: one process per satellite: its state and version, telemetry and alerts, commands at the current
-    version, deadline and manager epoch, safe hold.
-  - `swarm_mgr`: managers from the constellation to the cluster; goals go down with a fan-out limit, aggregates
-    come up; no process talks to every satellite.
-  - `swarm_orbit`, `swarm_physics`, `swarm_power`: two-body orbits, low-thrust burns (RK4), power and thermal, as
-    pure, versioned calculations the owner checks before committing.
-  - `swarm_clock`, `swarm_stepper`: integer-nanosecond simulation time, a barrier per partition, ordered events,
+- **eSE**, the engine, for any kind of entity: the dependency `ese`, from
+  [eagent-swarm-engine](https://github.com/quanterall/eagent-swarm-engine) v0.2.0 ([docs/ese.md](docs/ese.md)):
+  - `ese_owner`: one process per entity: its state and version, telemetry and alerts, commands at the current
+    version, deadline and manager epoch, safe hold; the entity itself is a domain module (`ese_entity`).
+  - `ese_mgr`: managers from the top down to the cluster; goals go down with a fan-out limit, aggregates come up;
+    no process talks to every entity.
+  - `ese_clock`, `ese_stepper`: integer-nanosecond simulation time, a barrier per partition, ordered events,
     checkpoints.
-  - `swarm_safety`: the Safety Validator; every burn passes it.
-  - `swarm_model`: every model call passes it, within a budget, with a path that needs no model.
-  - `swarm_procedures`: procedures with a lifecycle and approvals.
-  - `swarm_conjunction`, `swarm_avoid`: screening and the cluster's avoidance maneuver.
+  - `ese_safety`: the Safety Validator; every actuation passes it, judged by the domain's rules (`ese_rules`).
+  - `ese_model`: every model call passes it, within a budget, with a path that needs no model.
+  - `ese_procedures`: procedures with a lifecycle and approvals.
+- **`apps/swarm`**, the satellites as eSE's domain:
+  - `sat_entity`, `sat_rules`, `sat_owner`: the satellite, its burns' safety rules, and the satellite owner's API.
+  - `swarm_orbit`, `swarm_physics`, `swarm_perturb`, `swarm_power`: orbits, low-thrust burns (RK4), J2–J4 and
+    drag, power and thermal, as pure, versioned calculations the owner checks before committing.
+  - `swarm_conjunction`, `swarm_screen`, `swarm_avoid`: screening and the cluster's avoidance maneuver.
   - `swarm_eagent`: a full eagent instance as each satellite's owner agent.
 - **`apps/swarm_api`**: the HTTP interface, the run control, and conjunctions and avoidance inside a run.
 - **`bench/`**: the harnesses behind every result; **`docs/results`**: the write-ups; **`tools/`**: tests and the

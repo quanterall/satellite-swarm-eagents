@@ -31,31 +31,31 @@ main([Out, KArg | StepArgs]) ->
 step(N, K) ->
     {ok, _} = application:ensure_all_started(swarm),
     T0 = now_us(),
-    [{ok, _} = swarm:start_sat(spec(I)) || I <- lists:seq(1, N)],
+    [{ok, _} = ese:start_entity(spec(I)) || I <- lists:seq(1, N)],
     StartS = (now_us() - T0) / 1.0e6,
-    {ok, C} = swarm_clock:start_link(#{run_id => <<"bench">>, step_ns => 30 * ?S}),
+    {ok, C} = ese_clock:start_link(#{run_id => <<"bench">>, step_ns => 30 * ?S}),
     unlink(C),
-    {ok, _} = swarm_clock:step(1),                       %% warm up
+    {ok, _} = ese_clock:step(1),                       %% warm up
     Coast = measure(K),
     Burning = [I || I <- lists:seq(1, N, 10)],
     [{accepted, _} = swarm_scenario:command(id(I), burn,
         #{direction => prograde, duration_s => 30 * (K + 2)}, <<"b", (integer_to_binary(I))/binary>>)
      || I <- Burning],
     Burn = measure(K),
-    #{quarantined := Miss} = maps:get(stats, swarm_clock:info()),
+    #{quarantined := Miss} = maps:get(stats, ese_clock:info()),
     R = #{instances => N, start_s => StartS, coast => Coast,
           burning => Burn#{burning_owners => length(Burning)},
           missing_answers => Miss, memory_total => erlang:memory(total)},
     io:format("== ~p: ~p~n", [N, R]),
-    swarm_clock:stop(),
+    ese_clock:stop(),
     application:stop(swarm),
     R.
 
 measure(K) ->
-    Times = [begin T = now_us(), {ok, _} = swarm_clock:step(1), now_us() - T end || _ <- lists:seq(1, K)],
+    Times = [begin T = now_us(), {ok, _} = ese_clock:step(1), now_us() - T end || _ <- lists:seq(1, K)],
     S = lists:sort(Times),
     Total = lists:sum(Times),
-    N = swarm:count(),
+    N = ese:count(),
     #{step_ms_p50 => pct(S, 50) / 1000, step_ms_max => lists:last(S) / 1000,
       sim_s_per_wall_s => 30 * K / (Total / 1.0e6),
       owner_advances_per_s => N * K / (Total / 1.0e6)}.

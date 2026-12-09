@@ -6,7 +6,7 @@
 # Compiles this repository, starts a node with the swarm application only
 # (no eagent, no model, no network), grows it to each population and writes
 # runs/light-owner-<time>/report.json.
-# SSE_ERL_ARGS: more erl arguments, e.g. "-swarm partitions 128".
+# SSE_ERL_ARGS: more erl arguments, e.g. "-ese partitions 128".
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"

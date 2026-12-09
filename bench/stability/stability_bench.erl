@@ -28,18 +28,18 @@ main([Out, NArg, MinArg, ProcArg]) ->
     rand:seed(exsss, {20261205, 1, 1}),
     {ok, _} = application:ensure_all_started(swarm),
     {ok, Prov} = swarm_provision:run(#{target => N, alt_jitter_km => case Procedures of true -> 1.0; false -> 0.0 end}),
-    Ids = list_to_tuple(lists:sort([Id || {Id, _} <- ets:tab2list(swarm_owners)])),
-    Clusters = list_to_tuple([Id || {Id, _} <- lists:sort(ets:tab2list(swarm_managers)), binary:part(Id, 0, 2) =:= <<"c-">>]),
-    {ok, C} = swarm_clock:start_link(#{run_id => <<"stability">>, step_ns => 30 * ?S}), unlink(C),
-    {ok, _} = swarm_clock:step(1),
+    Ids = list_to_tuple(lists:sort([Id || {Id, _} <- ets:tab2list(ese_owners)])),
+    Clusters = list_to_tuple([Id || {Id, _} <- lists:sort(ets:tab2list(ese_managers)), binary:part(Id, 0, 2) =:= <<"c-">>]),
+    {ok, C} = ese_clock:start_link(#{run_id => <<"stability">>, step_ns => 30 * ?S}), unlink(C),
+    {ok, _} = ese_clock:step(1),
     _ = Procedures andalso keep_station(),
     End = now_ms() + Minutes * 60_000,
     St = loop(End, Ids, Clusters, N, 1, #{steps => [], goals => [], faulty => undefined, kills => 0, mgr_kills => 0,
                                           burns => #{}, mem => [], t0 => now_ms(), procedures => Procedures,
                                           lifecycle => []}),
-    Sim = maps:get(sim_ns, swarm_clock:now()),
+    Sim = maps:get(sim_ns, ese_clock:now()),
     Report = report(St, N, Prov, Sim, Minutes),
-    swarm_clock:stop(),
+    ese_clock:stop(),
     application:stop(swarm),
     ok = file:write_file(Out, json:encode(jsonable(Report))),
     io:format("stability: ~s~n", [case maps:get(pass, Report) of true -> "pass"; false -> "FAIL" end]).
@@ -50,9 +50,9 @@ loop(End, Ids, Cl, N, K, St) ->
         false ->
             NI = tuple_size(Ids),
             Pick = fun() -> element(rand:uniform(NI), Ids) end,
-            {ok, T} = swarm_clock:now() =:= ok orelse {ok, maps:get(sim_ns, swarm_clock:now())},
+            {ok, T} = ese_clock:now() =:= ok orelse {ok, maps:get(sim_ns, ese_clock:now())},
             %% telemetry and burns
-            [sat_owner:telemetry(swarm:whereis(Pick()), #{sim_ns => T, battery_wh => 2500.0 + rand:uniform(500)})
+            [sat_owner:telemetry(ese:whereis(Pick()), #{sim_ns => T, battery_wh => 2500.0 + rand:uniform(500)})
              || _ <- lists:seq(1, max(1, N div 100))],
             Burns = [burn(Pick(), K) || _ <- lists:seq(1, max(1, N div 500))],
             St1 = St#{burns := lists:foldl(fun(R, M) -> M#{R => maps:get(R, M, 0) + 1} end, maps:get(burns, St), Burns)},
@@ -62,7 +62,7 @@ loop(End, Ids, Cl, N, K, St) ->
             St5a = every(K, 400, St4, fun(S) -> kill_mgr(element(rand:uniform(tuple_size(Cl)), Cl), S) end),
             St5 = lifecycle(K, St5a),
             T0 = erlang:monotonic_time(microsecond),
-            {ok, _} = swarm_clock:step(1),
+            {ok, _} = ese_clock:step(1),
             Ms = (erlang:monotonic_time(microsecond) - T0) / 1000,
             St6 = every(K, 100, St5, fun(S) -> S#{mem := [{now_ms() - maps:get(t0, S), erlang:memory(total)} | maps:get(mem, S)]} end),
             loop(End, Ids, Cl, N, K + 1, St6#{steps := [Ms | maps:get(steps, St6)]})
@@ -72,7 +72,7 @@ every(K, Every, St, F) when K rem Every =:= 0 -> F(St);
 every(_, _, St, _) -> St.
 
 burn(Id, K) ->
-    case swarm:whereis(Id) of
+    case ese:whereis(Id) of
         undefined -> gone;
         Pid ->
             Key = iolist_to_binary(["stab-", Id, "-", integer_to_binary(K)]),
@@ -92,9 +92,9 @@ burn(Id, K) ->
 goal(K, N, St) ->
     G = <<"stab-goal-", (integer_to_binary(K))/binary>>,
     T0 = now_ms(),
-    Now = maps:get(sim_ns, swarm_clock:now()),
+    Now = maps:get(sim_ns, ese_clock:now()),
     %% acknowledge: every satellite answers, and keeps the objective it has (station-keeping)
-    R = swarm_mgr:run_goal(swarm_provision:root(), #{goal_id => G, payload => #{goal_type => acknowledge},
+    R = ese_mgr:run_goal(swarm_provision:root(), #{goal_id => G, payload => #{goal_type => acknowledge},
                                                       deadline_sim_ns => Now + 600 * ?S}, 120_000),
     Entry = case R of
         {ok, Counts} -> #{ms => now_ms() - T0, counts => Counts,
@@ -108,19 +108,19 @@ goal(K, N, St) ->
 fault(Id, #{faulty := Prev} = St) ->
     _ = case Prev of
         undefined -> ok;
-        P -> catch sat_owner:inject_fault(swarm:whereis(P), clear)
+        P -> catch sat_owner:inject_fault(ese:whereis(P), clear)
     end,
-    _ = catch sat_owner:inject_fault(swarm:whereis(Id), propulsion),
+    _ = catch sat_owner:inject_fault(ese:whereis(Id), propulsion),
     St#{faulty := Id}.
 
 kill_owner(Id, #{kills := K} = St) ->
-    case swarm:whereis(Id) of
+    case ese:whereis(Id) of
         P when is_pid(P) -> exit(P, kill), St#{kills := K + 1};
         _ -> St
     end.
 
 kill_mgr(Id, #{mgr_kills := K} = St) ->
-    case swarm_mgr:whereis(Id) of
+    case ese_mgr:whereis(Id) of
         P when is_pid(P) -> exit(P, kill), St#{mgr_kills := K + 1};
         _ -> St
     end.
@@ -137,10 +137,10 @@ report(St, N, Prov, Sim, Minutes) ->
         [] -> {null, null};
         L -> {hd(L), lists:last(L)}
     end,
-    Snaps = swarm_metrics:last(600),
+    Snaps = ese_metrics:last(600),
     MaxBox = lists:max([0 | [maps:get(max, maps:get(mailbox, X, #{}), 0)
                              || #{classes := Cs} <- Snaps, {_, X} <- maps:to_list(Cs)]]),
-    Quar = swarm_keeper:quarantined(),
+    Quar = ese_keeper:quarantined(),
     Drift = case MemStart of null -> null; _ -> (MemEnd - MemStart) / MemStart end,
     Checks = #{no_quarantine => Quar =:= [],
                every_goal_complete => Goals =/= [] andalso lists:all(fun(#{complete := Cp}) -> Cp end, Goals),
@@ -149,11 +149,11 @@ report(St, N, Prov, Sim, Minutes) ->
                step_p99_stable => P99(Last) =< 1.5 * P99(First)},
     Proc = case maps:get(procedures, St) of
         false -> #{};
-        true -> #{procedures => #{versions => [#{version => V, status => maps:get(status, swarm_procedures:get(<<"station-keeping">>, V)),
-                                                 stats => swarm_procedures:stats(<<"station-keeping">>, V)}
+        true -> #{procedures => #{versions => [#{version => V, status => maps:get(status, ese_procedures:get(<<"station-keeping">>, V)),
+                                                 stats => ese_procedures:stats(<<"station-keeping">>, V)}
                                                || V <- [1, 2]],
                                   lifecycle => lists:reverse(maps:get(lifecycle, St)),
-                                  effectiveness => swarm_procedures:effectiveness()}}
+                                  effectiveness => ese_procedures:effectiveness()}}
     end,
     maps:merge(Proc, #{pass => lists:all(fun(V) -> V end, maps:values(Checks)), checks => Checks,
       satellites => N, managers => maps:get(clusters, Prov) + maps:get(planes, Prov) + maps:get(shells, Prov) + 1,
@@ -165,14 +165,14 @@ report(St, N, Prov, Sim, Minutes) ->
       burns => maps:get(burns, St), owners_killed => maps:get(kills, St), managers_killed => maps:get(mgr_kills, St),
       quarantined => length(Quar), mailbox_max_sampled => MaxBox,
       memory => #{after_first_minute => MemStart, at_end => MemEnd, drift => Drift},
-      restarts => lists:sum([swarm_keeper:restarts(K) || K <- lists:seq(0, swarm:partitions() - 1)])}).
+      restarts => lists:sum([ese_keeper:restarts(K) || K <- lists:seq(0, ese:partitions() - 1)])}).
 
 %% -- procedures (Phase 2) ----------------------------------------------------------
 
 %% every shell keeps station at its band's middle (satellites start up to ±1 km off)
 keep_station() ->
-    Now = maps:get(sim_ns, swarm_clock:now()),
-    [{ok, _} = swarm_mgr:run_goal(<<"s-", Sh/binary>>, #{goal_id => <<"sk-", Sh/binary>>, deadline_sim_ns => Now + 3000 * ?S,
+    Now = maps:get(sim_ns, ese_clock:now()),
+    [{ok, _} = ese_mgr:run_goal(<<"s-", Sh/binary>>, #{goal_id => <<"sk-", Sh/binary>>, deadline_sim_ns => Now + 3000 * ?S,
                                                          payload => #{goal_type => station_keeping, target_alt_km => Mid,
                                                                       tolerance_km => 0.3}}, 600_000)
      || {Sh, Mid} <- [{<<"S1">>, 559.0}, {<<"S2">>, 575.0}, {<<"S3">>, 702.0}, {<<"S4">>, 725.0},
@@ -183,14 +183,14 @@ keep_station() ->
 lifecycle(K, #{procedures := true, lifecycle := L} = St) ->
     SK = <<"station-keeping">>,
     Ev = case K of
-        100 -> [{propose, swarm_procedures:propose(#{id => SK, version => 2, purpose => <<"gentler burns">>,
+        100 -> [{propose, ese_procedures:propose(#{id => SK, version => 2, purpose => <<"gentler burns">>,
                                                      trigger => <<"goal">>, preconditions => [], allowed_actions => [],
                                                      params => #{gain => 0.5, min_burn_s => 60, max_burn_s => 1500},
                                                      evidence => #{min_shadow_decisions => 1000, min_executions => 200,
                                                                    max_failure_rate => 0.3, max_safety_violations => 0}})},
-                {shadow, swarm_procedures:shadow(SK, 2)}];
-        1000 -> [{canary, swarm_procedures:canary(SK, 2, [<<"S1">>], #{scripted => true})}];
-        2500 -> [{promote, swarm_procedures:promote(SK, 2, #{scripted => true})}];
+                {shadow, ese_procedures:shadow(SK, 2)}];
+        1000 -> [{canary, ese_procedures:canary(SK, 2, [<<"S1">>], #{scripted => true})}];
+        2500 -> [{promote, ese_procedures:promote(SK, 2, #{scripted => true})}];
         _ -> []
     end,
     St#{lifecycle := [#{step => K, event => E, result => R} || {E, R} <- Ev] ++ L};

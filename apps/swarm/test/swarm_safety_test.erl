@@ -17,7 +17,7 @@ req(Payload, St) ->
 
 decide(Payload) -> decide(Payload, #{}, #{}).
 decide(Payload, StOver, PolOver) ->
-    swarm_safety:validate(req(Payload, maps:merge(state(), StOver)), maps:merge(swarm_safety:default_policy(), PolOver)).
+    ese_safety:validate(req(Payload, maps:merge(state(), StOver)), maps:merge(ese_safety:default_policy(), PolOver)).
 
 approved_with_figures_test() ->
     #{decision := approved, reason_codes := [], policy_version := <<"safety-policy-1">>,
@@ -58,7 +58,7 @@ malformed_test() ->
     ?assertMatch(#{decision := rejected, reason_codes := [unknown_direction]}, decide(#{direction => sideways, duration_s => 10})),
     ?assertMatch(#{decision := rejected, reason_codes := [malformed]}, decide(#{direction => prograde, duration_s => -1})),
     ?assertMatch(#{decision := rejected, reason_codes := [malformed]}, decide(#{duration_s => 10})),
-    ?assertMatch(#{decision := rejected}, swarm_safety:validate(#{}, swarm_safety:default_policy())).
+    ?assertMatch(#{decision := rejected}, ese_safety:validate(#{}, ese_safety:default_policy())).
 
 deterministic_test() ->
     B = #{direction => normal, duration_s => 321},
@@ -82,20 +82,20 @@ system_test_() ->
 setup() ->
     Dir = filename:join(element(2, file:get_cwd()), "_build/test/audit_" ++ integer_to_list(erlang:unique_integer([positive]))),
     application:load(swarm),
-    application:set_env(swarm, audit_dir, Dir),
+    application:set_env(ese, audit_dir, Dir),
     {ok, _} = application:ensure_all_started(swarm),
     Dir.
 
 cleanup(Dir) ->
-    catch swarm_clock:stop(),
+    catch ese_clock:stop(),
     application:stop(swarm),
-    application:unset_env(swarm, audit_dir),
-    application:unset_env(swarm, safety_policy),
+    application:unset_env(ese, audit_dir),
+    application:unset_env(ese, safety_policy),
     file:del_dir_r(Dir).
 
 policy(Over) ->
-    application:set_env(swarm, safety_policy, Over),
-    swarm_safety:load_policy().
+    application:set_env(ese, safety_policy, Over),
+    ese_safety:load_policy().
 
 burn(Pid, Key, Dur) ->
     #{state_version := V, sim_ns := Now, manager_epoch := E} = sat_owner:status(Pid),
@@ -104,7 +104,7 @@ burn(Pid, Key, Dur) ->
                              payload => #{direction => prograde, duration_s => Dur}}).
 
 rejected_burn_leaves_no_burn() ->
-    {ok, Pid} = swarm:start_sat(?SPEC(<<"v1">>)),
+    {ok, Pid} = ese:start_entity(?SPEC(<<"v1">>)),
     %% 99,999 s at 0.05 N: too long, too much delta-v and more energy than the battery has
     {rejected, #{decision := rejected, reason_codes := [delta_v_exceeds_limit, burn_too_long, insufficient_power],
                  policy_version := <<"safety-policy-1">>}} = burn(Pid, <<"too-long">>, 99999),
@@ -114,7 +114,7 @@ rejected_burn_leaves_no_burn() ->
 
 deferred_until_fresh_telemetry() ->
     policy(#{telemetry_max_age_s => 60}),
-    {ok, Pid} = swarm:start_sat(maps:merge(?SPEC(<<"v2">>), #{sim_ns => 1000 * ?S})),
+    {ok, Pid} = ese:start_entity(maps:merge(?SPEC(<<"v2">>), #{sim_ns => 1000 * ?S})),
     {deferred, #{reason_codes := [stale_telemetry]}} = burn(Pid, <<"d1">>, 60),
     #{deferred := [<<"d1">>]} = sat_owner:status(Pid),
     #{active_burn := undefined} = sat_owner:physics_state(Pid),
@@ -128,42 +128,42 @@ deferral_expires_and_escalates() ->
     policy(#{telemetry_max_age_s => 60, deferred_max_age_s => 90}),
     {ok, _} = swarm_provision:run(#{target => 60, planes_per_shell => 1, cluster_size => 10}),
     Id = <<"sat-S1-00-00003">>,
-    Pid = swarm:whereis(Id),
-    {ok, C} = swarm_clock:start_link(#{run_id => <<"sv">>, step_ns => 30 * ?S}), unlink(C),
-    {ok, _} = swarm_clock:step(3),                         %% 90 s: telemetry from 0 s is now stale
+    Pid = ese:whereis(Id),
+    {ok, C} = ese_clock:start_link(#{run_id => <<"sv">>, step_ns => 30 * ?S}), unlink(C),
+    {ok, _} = ese_clock:step(3),                         %% 90 s: telemetry from 0 s is now stale
     {deferred, _} = burn(Pid, <<"late">>, 60),
-    {ok, _} = swarm_clock:step(4),                         %% 120 s later: past 90 s
+    {ok, _} = ese_clock:step(4),                         %% 120 s later: past 90 s
     wait(fun() -> maps:get(deferred, sat_owner:status(Pid)) =:= [] end, 100),
     #{last_command := {<<"late">>, rejected}} = sat_owner:status(Pid),
     {duplicate, #{reason_codes := [deferral_expired]}} = burn(Pid, <<"late">>, 60),
     #{escalations := 1, last_escalations := [#{sat_id := Id, reason := deferral_expired}]} =
-        swarm_mgr:info(<<"c-S1-00-0000">>).
+        ese_mgr:info(<<"c-S1-00-0000">>).
 
 deferral_overflow_is_rejected() ->
     policy(#{telemetry_max_age_s => 60, deferred_max_pending => 2}),
     %% four satellites with the same routing key: one shard
-    Pids = [begin {ok, P} = swarm:start_sat(maps:merge(?SPEC(<<"o", (integer_to_binary(I))/binary>>),
+    Pids = [begin {ok, P} = ese:start_entity(maps:merge(?SPEC(<<"o", (integer_to_binary(I))/binary>>),
                                #{sim_ns => 1000 * ?S, cluster_mgr => <<"same-cluster">>})), P end || I <- lists:seq(1, 4)],
     Res = [element(1, burn(P, <<"x", (integer_to_binary(I))/binary>>, 60)) || {I, P} <- lists:enumerate(Pids)],
     ?assertEqual([deferred, deferred, rejected, rejected], Res),
     {rejected, #{reason_codes := [deferral_overflow]}} = burn(lists:last(Pids), <<"y">>, 60).
 
 validator_down_rejects() ->
-    {ok, Pid} = swarm:start_sat(?SPEC(<<"v5">>)),
-    Sup = swarm_sup,
-    Shard = swarm_safety_shard:shard(<<"v5">>),
+    {ok, Pid} = ese:start_entity(?SPEC(<<"v5">>)),
+    Sup = ese_sup,
+    Shard = ese_safety_shard:shard(<<"v5">>),
     ok = supervisor:terminate_child(Sup, {safety, Shard}),
     {rejected, #{reason_codes := [validator_unavailable]}} = burn(Pid, <<"no-validator">>, 60),
     #{active_burn := undefined} = sat_owner:physics_state(Pid),
     {ok, _} = supervisor:restart_child(Sup, {safety, Shard}).
 
 every_decision_audited() ->
-    {ok, Pid} = swarm:start_sat(?SPEC(<<"v6">>)),
+    {ok, Pid} = ese:start_entity(?SPEC(<<"v6">>)),
     {accepted, _} = burn(Pid, <<"a1">>, 60),
     {rejected, _} = burn(Pid, <<"a2">>, 99999),
-    Shard = swarm_safety_shard:shard(<<"v6">>),
-    #{requests := 2, decisions := #{approved := 1, rejected := 1}} = swarm_safety_shard:stats(Shard),
-    Log = {swarm_safety_shard, Shard},
+    Shard = ese_safety_shard:shard(<<"v6">>),
+    #{requests := 2, decisions := #{approved := 1, rejected := 1}} = ese_safety_shard:stats(Shard),
+    Log = {ese_safety_shard, Shard},
     ok = disk_log:sync(Log),
     {_, Records} = disk_log:chunk(Log, start),
     ?assertMatch([#{command_id := <<"a1">>, decision := approved}, #{command_id := <<"a2">>, decision := rejected}],

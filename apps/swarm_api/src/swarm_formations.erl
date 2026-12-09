@@ -57,7 +57,7 @@ start_link() -> gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
 %% #{run_id, formations, members, shape, disturbance}; after provisioning
 configure(Cfg) -> gen_server:call(?MODULE, {configure, Cfg}, 120_000).
 reset() -> gen_server:call(?MODULE, reset).
-%% a repeatable run's tick, at SimNs: run by the clock after each step (swarm_clock
+%% a repeatable run's tick, at SimNs: run by the clock after each step (ese_clock
 %% on_step), time waiting until it is done; the wall-time tick then does nothing
 at(SimNs) -> gen_server:call(?MODULE, {at, SimNs}, infinity).
 freeze() -> gen_server:call(?MODULE, freeze).
@@ -98,9 +98,9 @@ handle_call({at, Now}, _From, #{on := true, cfg := #{repeatable := true}} = S) -
     end;
 handle_call({at, _}, _From, S) -> {reply, ok, S};
 handle_call({configure, Cfg}, _From, _S) ->
-    #{sim_ns := T0} = swarm_clock:now(),
+    #{sim_ns := T0} = ese_clock:now(),
     Fs = [place(K, Cfg, T0) || K <- lists:seq(1, maps:get(formations, Cfg))],
-    [swarm_events:emit(formation_created, info, [Id, C | [I || #{sat := I} <- Ms]],
+    [ese_events:emit(formation_created, info, [Id, C | [I || #{sat := I} <- Ms]],
                        #{shape => maps:get(shape, Cfg), members => length(Ms)})
      || #{id := Id, chief := C, members := Ms} <- Fs],
     {reply, ok, (empty())#{on => true, t0 => T0, cfg => Cfg,
@@ -173,13 +173,13 @@ place(K, #{shape := Shape, members := M} = Cfg, T0) ->
           || {I, T} <- lists:enumerate(targets(Shape, M))],
     %% with eagent owners: the formation's own instance, and each satellite's owner
     %% (before the satellite starts: its readings go to its owner from the first step)
-    _ = swarm_eagent:enabled() andalso
+    _ = ese_eagent:enabled() andalso
         begin
             ok = swarm_eagent:attach_formation(Id),
-            [ok = swarm_eagent:attach((spec(Sat, Rc, Vc, T0))#{formation => Id}) || Sat <- [Chief | [I || #{sat := I} <- Ms]]]
+            [ok = ese_eagent:attach((spec(Sat, Rc, Vc, T0))#{formation => Id}) || Sat <- [Chief | [I || #{sat := I} <- Ms]]]
         end,
-    {ok, _} = swarm:start_sat(spec(Chief, Rc, Vc, T0)),
-    [{ok, _} = swarm:start_sat(spec(S, R, V, T0)) || #{sat := S} = T <- Ms, {R, V} <- [initial({Rc, Vc}, Nm, T)]],
+    {ok, _} = ese:start_entity(spec(Chief, Rc, Vc, T0)),
+    [{ok, _} = ese:start_entity(spec(S, R, V, T0)) || #{sat := S} = T <- Ms, {R, V} <- [initial({Rc, Vc}, Nm, T)]],
     #{id => Id, chief => Chief, members => Ms, n => Nm, period_s => 2 * math:pi() / Nm, shape => Shape, slot0 => {Rc, Vc},
       t0 => T0,
       last_plan => T0 - 1, burns_ok => 0, burns_refused => 0, off => #{}, last => #{}, history => [],
@@ -241,7 +241,7 @@ targets(ring, M) ->
 
 tick(#{on := false} = S) -> S;
 tick(S0) ->
-    case catch swarm_clock:now() of
+    case catch ese_clock:now() of
         #{sim_ns := Now} -> tick_at(Now, S0);
         _ -> S0
     end.
@@ -254,7 +254,7 @@ disturb(Now, #{cfg := #{disturbance := true}, t0 := T0, formations := Fs} = S) -
     case {Now - T0 >= round(2 * maps:get(period_s, F) * ?S), maps:get(disturbed, S, false), maps:get(members, F)} of
         {true, false, [_, _, #{sat := Victim} | _]} ->
             R = burn(Victim, prograde, 320.0),
-            swarm_events:emit(formation_disturbance, warning, [maps:get(id, F), Victim],
+            ese_events:emit(formation_disturbance, warning, [maps:get(id, F), Victim],
                               #{kind => thruster_misfire, duration_s => 320, result => R}),
             S#{disturbed => true};
         _ -> S
@@ -269,8 +269,8 @@ chief_fault(Now, #{cfg := #{chief_failure_at_s := At}, t0 := T0, formations := F
     case {Now - T0 >= round(At * ?S), maps:get(chief_failed, S, false)} of
         {true, false} ->
             {_, #{id := Fid, chief := Ch}} = hd(lists:sort(maps:to_list(Fs))),
-            ok = sat_owner:inject_fault(swarm:whereis(Ch), propulsion),
-            swarm_events:emit(formation_disturbance, warning, [Fid, Ch], #{kind => propulsion_failure}),
+            ok = sat_owner:inject_fault(ese:whereis(Ch), propulsion),
+            ese_events:emit(formation_disturbance, warning, [Fid, Ch], #{kind => propulsion_failure}),
             S#{chief_failed => true};
         _ -> S
     end;
@@ -289,7 +289,7 @@ leaders(Now, #{formations := Fs, pending := P0} = S) ->
             false when length(Ms) < 2 -> {Acc, P};
             false ->
                 {F1, New} = rereference(Now, F),
-                swarm_events:emit(formation_reference_changed, warning, [Fid, New, Ch],
+                ese_events:emit(formation_reference_changed, warning, [Fid, New, Ch],
                                   #{reason => reason(Ch), new_reference => New, lost => Ch}),
                 %% the old reference's burns, and the new one's as a member, are dropped
                 {Acc#{Fid := F1}, [B || {_, Sat, _, _, _} = B <- P, Sat =/= Ch, Sat =/= New]}
@@ -297,7 +297,7 @@ leaders(Now, #{formations := Fs, pending := P0} = S) ->
     S#{formations := Fs1, pending := P1}.
 
 can_lead(Id) ->
-    case swarm:whereis(Id) of
+    case ese:whereis(Id) of
         undefined -> false;
         Pid -> case catch sat_owner:status(Pid) of
                    #{lifecycle := L} when L =:= failed; L =:= disposed; L =:= retiring -> false;
@@ -307,7 +307,7 @@ can_lead(Id) ->
     end.
 
 reason(Id) ->
-    case catch sat_owner:status(swarm:whereis(Id)) of
+    case catch sat_owner:status(ese:whereis(Id)) of
         #{lifecycle := L} when L =:= failed; L =:= disposed; L =:= retiring -> L;
         #{alerts := As} -> case lists:member(propulsion_fault, As) of true -> propulsion_fault; false -> unknown end;
         _ -> unreachable
@@ -445,16 +445,16 @@ sample(Now, #{formations := Fs, t0 := T0, stats := St} = S) ->
         Sep = lists:min([interval_min(A, B) || {I, A} <- lists:enumerate(All), {J, B} <- lists:enumerate(All), I < J]),
         Off = maps:fold(fun(Sat, E, O) ->
                             case {E > ?OFF_M, maps:is_key(Sat, O)} of
-                                {true, false} -> swarm_events:emit(formation_member_off, warning, [Fid, Sat], #{error_m => E}),
+                                {true, false} -> ese_events:emit(formation_member_off, warning, [Fid, Sat], #{error_m => E}),
                                                  O#{Sat => Now};
-                                {false, true} -> swarm_events:emit(formation_member_back, info, [Fid, Sat],
+                                {false, true} -> ese_events:emit(formation_member_back, info, [Fid, Sat],
                                                                    #{error_m => E, off_s => (Now - maps:get(Sat, O)) / ?S}),
                                                  maps:remove(Sat, O);
                                 _ -> O
                             end end, Off0, Errs),
         %% each member's owner gets its formation error as a reading: eagent's monitor
         %% alerts when it is above its normal range (30 m)
-        _ = swarm_eagent:enabled() andalso [swarm_eagent:readings(Sat, #{<<"formation_error_m">> => E}) || {Sat, E} <- maps:to_list(Errs)],
+        _ = ese_eagent:enabled() andalso [ese_eagent:readings(Sat, #{<<"formation_error_m">> => E}) || {Sat, E} <- maps:to_list(Errs)],
         Vs = maps:values(Errs),
         L = #{t_ns => Now, errors => Errs, rel => Rel, max_m => lists:max(Vs), rms_m => round3(rms(Vs)), min_sep_m => round3(Sep),
               slot_offset_m => round3(slot_offset(Now, F, ChS))},
@@ -512,12 +512,12 @@ guard(Now, Pred, Fid, New, Held) ->
             Worse = [X || X <- Mine, element(1, Pred([Bn || {_, S1, _, _, _} = Bn <- New, S1 =/= X])) > Min],
             case Worse of
                 [X | _] ->
-                    swarm_events:emit(formation_burn_refused, warning, [Fid, X],
+                    ese_events:emit(formation_burn_refused, warning, [Fid, X],
                                       #{reason => separation, predicted_min_m => round3(Min), with => other(X, A, B),
                                         limit_m => ?MIN_SEP_M}),
                     guard(Now, Pred, Fid, [Bn || {_, S1, _, _, _} = Bn <- New, S1 =/= X], sets:add_element(X, Held));
                 [] ->
-                    swarm_events:emit(formation_separation_predicted, warning, [Fid, A, B],
+                    ese_events:emit(formation_separation_predicted, warning, [Fid, A, B],
                                       #{predicted_min_m => round3(Min), limit_m => ?MIN_SEP_M}),
                     New
             end
@@ -647,18 +647,18 @@ consent_gate(Kind, Now, Fid, #{chief := Ch, members := Ms, period_s := Per} = F,
         undefined ->
             ets:insert(?CONSENT, {{asked, Fid, Kind}, Sats}),
             [ask_consent(Sat, Fid, Kind) || Sat <- Sats],
-            swarm_events:emit(formation_consent_requested, info, [Fid], #{maneuver => Kind, owners => length(Sats)}),
+            ese_events:emit(formation_consent_requested, info, [Fid], #{maneuver => Kind, owners => length(Sats)}),
             F#{{consent, Kind} => #{asked_ns => Now, pending => Sats, given => []}};
         #{pending := P0, given := G0} = C0 when P0 =/= [] ->
             %% the consents recorded since (consent/3)
             New = [Sat || Sat <- P0, ets:member(?CONSENT, {given, Fid, Kind, Sat})],
-            [swarm_events:emit(formation_consent_given, info, [Fid, Sat], #{maneuver => Kind}) || Sat <- New],
+            [ese_events:emit(formation_consent_given, info, [Fid, Sat], #{maneuver => Kind}) || Sat <- New],
             C1 = C0#{pending := P0 -- New, given := New ++ G0},
             F1 = F#{{consent, Kind} := C1},
             case C1 of
                 #{pending := []} -> consent_gate(Kind, Now, Fid, F1, Step);
                 #{asked_ns := A} when Now - A > round(2 * Per * ?S) ->
-                    swarm_events:emit(formation_maneuver_refused, warning, [Fid],
+                    ese_events:emit(formation_maneuver_refused, warning, [Fid],
                                       #{maneuver => Kind, reason => no_consent, missing => P0 -- New}),
                     ets:delete(?CONSENT, {asked, Fid, Kind}),
                     F1#{Kind => #{done => true, refused => true, reason => no_consent, missing => P0 -- New}};
@@ -666,7 +666,7 @@ consent_gate(Kind, Now, Fid, #{chief := Ch, members := Ms, period_s := Per} = F,
             end;
         #{pending := [], asked_ns := A} ->
             ets:delete(?CONSENT, {asked, Fid, Kind}),
-            swarm_events:emit(formation_consent_complete, info, [Fid], #{maneuver => Kind, took_s => (Now - A) / ?S}),
+            ese_events:emit(formation_consent_complete, info, [Fid], #{maneuver => Kind, took_s => (Now - A) / ?S}),
             Step(F);
         _ -> F
     end.
@@ -681,7 +681,7 @@ ask_consent(Sat, Fid, Kind) ->
     spawn(fun() ->
         T0 = erlang:monotonic_time(millisecond),
         Res = catch eagent_chat:chat(Sat, Msg, #{requester => <<"formation-manager">>, conversation => Conv}),
-        swarm_events:emit(agent_run, info, [Sat], #{asked_by => formation_manager, maneuver => Kind,
+        ese_events:emit(agent_run, info, [Sat], #{asked_by => formation_manager, maneuver => Kind,
                                                     wall_ms => erlang:monotonic_time(millisecond) - T0,
                                                     answer => case Res of
                                                                   {ok, #{reply := R}} when is_binary(R) -> binary:part(R, 0, min(400, byte_size(R)));
@@ -695,14 +695,14 @@ relocation_step(Now, T0, #{relocate_at_s := At} = Cfg, Fid, #{period_s := Per} =
         undefined ->
             D = maps:get(relocate_km, Cfg) * 1000,
             Dur = maps:get(relocate_orbits, Cfg) * Per,
-            swarm_events:emit(formation_relocation_started, info, [Fid, maps:get(chief, F)],
+            ese_events:emit(formation_relocation_started, info, [Fid, maps:get(chief, F)],
                               #{distance_m => D, planned_s => round(Dur)}),
             F#{relocation => #{start_ns => Now, end_ns => Now + round(Dur * ?S), distance_m => D, done => false,
                                propellant0 => total_prop(F)}};
         #{done := false, end_ns := E, start_ns := St, distance_m := D, propellant0 := P0} = R when Now >= E ->
             case maps:get(slot_offset_m, maps:get(last, F), null) of
                 Off when is_number(Off), abs(Off - D) < ?OFF_M ->
-                    swarm_events:emit(formation_relocation_done, info, [Fid, maps:get(chief, F)],
+                    ese_events:emit(formation_relocation_done, info, [Fid, maps:get(chief, F)],
                                       #{distance_m => D, slot_offset_m => Off, took_s => (Now - St) / ?S,
                                         max_error_m => maps:get(max_m, maps:get(last, F), null),
                                         propellant_g => round3(1000 * (P0 - total_prop(F)))}),
@@ -728,7 +728,7 @@ reshape_step(Now, T0, #{reshape_at_s := At} = Cfg, Fid, #{members := Ms, n := Nm
             case MinSep >= 100.0 of
                 true ->
                     Dur = maps:get(reshape_orbits, Cfg) * Per,
-                    swarm_events:emit(formation_reshape_started, info, [Fid, maps:get(chief, F)],
+                    ese_events:emit(formation_reshape_started, info, [Fid, maps:get(chief, F)],
                                       #{from => maps:get(shape, F), to => ToShape, planned_s => round(Dur),
                                         min_separation_planned_m => round3(MinSep)}),
                     F#{reshape => #{from => From, to => To, to_shape => ToShape, start_ns => Now,
@@ -738,7 +738,7 @@ reshape_step(Now, T0, #{reshape_at_s := At} = Cfg, Fid, #{members := Ms, n := Nm
                     {_, K, {A, B}} = lists:min([{Sx, K0, Pair}
                                                  || K0 <- lists:seq(0, 10),
                                                     {Sx, Pair} <- [swarm_formation:min_separation_pair(Nm, swarm_formation:interpolate(From, To, K0 / 10))]]),
-                    swarm_events:emit(formation_reshape_refused, warning, [Fid, maps:get(chief, F)],
+                    ese_events:emit(formation_reshape_refused, warning, [Fid, maps:get(chief, F)],
                                       #{to => ToShape, min_separation_planned_m => round3(MinSep), limit_m => 100.0,
                                         closest => [A, B], at_fraction => K / 10}),
                     F#{reshape => #{done => true, refused => true, to_shape => ToShape}}
@@ -746,7 +746,7 @@ reshape_step(Now, T0, #{reshape_at_s := At} = Cfg, Fid, #{members := Ms, n := Nm
         #{done := false, end_ns := E, start_ns := St, to_shape := Sh, propellant0 := P0} = R when Now >= E ->
             case maps:get(max_m, maps:get(last, F), null) of
                 Mx when is_number(Mx), Mx < ?OFF_M ->
-                    swarm_events:emit(formation_reshape_done, info, [Fid, maps:get(chief, F)],
+                    ese_events:emit(formation_reshape_done, info, [Fid, maps:get(chief, F)],
                                       #{to => Sh, took_s => (Now - St) / ?S, max_error_m => Mx,
                                         propellant_g => round3(1000 * (P0 - total_prop(F)))}),
                     F#{reshape := R#{done := true, done_ns => Now}, shape := Sh};
@@ -882,14 +882,14 @@ public(#{id := Id, chief := C, members := Ms, shape := Sh, last := L, history :=
 %% compared), so each is propagated (coasting, perturbed as the run is) from its own
 %% time to Now.
 state(Id, Now) ->
-    #{pos_m := R, vel_mps := V, sim_ns := T} = sat_owner:physics_state(swarm:whereis(Id)),
+    #{pos_m := R, vel_mps := V, sim_ns := T} = sat_owner:physics_state(ese:whereis(Id)),
     Dt = (Now - T) / ?S,
     {ok, R1, V1, _} = swarm_orbit:propagate(R, V, Dt),
     %% with the run's perturbations: under J2 a satellite runs ~5.6 m/s ahead of its
     %% two-body motion, so satellites read a step apart seemed tens of metres off
     swarm_perturb:perturb(swarm_perturb:enabled(), Id, {R, V}, {R1, V1}, Dt).
-prop(Id) -> case swarm:whereis(Id) of undefined -> 0.0; P -> maps:get(propellant_kg, sat_owner:physics_state(P)) end.
-burning(Id) -> maps:get(active_burn, sat_owner:physics_state(swarm:whereis(Id))) =/= undefined.
+prop(Id) -> case ese:whereis(Id) of undefined -> 0.0; P -> maps:get(propellant_kg, sat_owner:physics_state(P)) end.
+burning(Id) -> maps:get(active_burn, sat_owner:physics_state(ese:whereis(Id))) =/= undefined.
 
 first_per_sat([], _, Done, Wait) -> {lists:reverse(Done), Wait};
 first_per_sat([{_, Sat, _, _, _} = B | Rest], Seen, Done, Wait) ->
@@ -901,7 +901,7 @@ first_per_sat([{_, Sat, _, _, _} = B | Rest], Seen, Done, Wait) ->
 burn(Id, Dir, D) -> burn(Id, Dir, D, undefined).
 
 burn(Id, Dir, D, At) ->
-    Pid = swarm:whereis(Id),
+    Pid = ese:whereis(Id),
     #{state_version := V, manager_epoch := E, sim_ns := Now} = sat_owner:status(Pid),
     Cmd = iolist_to_binary(io_lib:format("form-~s-~p", [Id, erlang:unique_integer([positive])])),
     {St, Out} = sat_owner:command(Pid, #{command_id => Cmd, idempotency_key => Cmd, type => burn, source_epoch => E,

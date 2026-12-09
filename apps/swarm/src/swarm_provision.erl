@@ -64,7 +64,7 @@ run(Cfg0) ->
     Plan = counts(N, Shells),
     Tree = [shell(Sh, Alt, Inc, Count, P, C, Cfg) || {Sh, Alt, Inc, Count} <- Plan, Count > 0],
     SatIds = [maps:get(id, Sp) || {_, Planes} <- Tree, {_, Clusters} <- Planes, {_, Specs} <- Clusters, Sp <- Specs],
-    Running = [Id || Id <- SatIds, swarm:whereis(Id) =/= undefined],
+    Running = [Id || Id <- SatIds, ese:whereis(Id) =/= undefined],
     case {length(lists:usort(SatIds)) =:= length(SatIds), Running} of
         {false, _} -> {error, duplicate_ids_in_scenario};
         {true, [_ | _]} -> {error, {already_running, length(Running), hd(Running)}};
@@ -85,21 +85,21 @@ run(Cfg0) ->
 %% Satellites first, then managers bottom-up: each manager starts with its children existing.
 build(Tree, E, F, Started) ->
     %% with eagent owners: each cluster's and each satellite's eagent instance first
-    _ = case swarm_eagent:enabled() of
+    _ = case ese_eagent:enabled() of
         true ->
             [swarm_eagent:attach_cluster(CId, PId) || {_, Planes} <- Tree, {PId, Clusters} <- Planes, {CId, _} <- Clusters],
-            [swarm_eagent:attach(Spec) || {_, Planes} <- Tree, {_, Clusters} <- Planes, {_, Specs} <- Clusters, Spec <- Specs];
+            [ese_eagent:attach(Spec) || {_, Planes} <- Tree, {_, Clusters} <- Planes, {_, Specs} <- Clusters, Spec <- Specs];
         false -> ok
     end,
-    Sats = [begin {ok, P} = swarm:start_sat(Spec), ets:insert(Started, {{sat, maps:get(id, Spec)}, P}), P end
+    Sats = [begin {ok, P} = ese:start_entity(Spec), ets:insert(Started, {{sat, maps:get(id, Spec)}, P}), P end
             || {_, Planes} <- Tree, {_, Clusters} <- Planes, {_, Specs} <- Clusters, Spec <- Specs],
     Mgr = fun(Id, Level, Parent, Kids, Kind) ->
-              {ok, P} = swarm_mgr_sup:start_mgr(#{id => Id, level => Level, parent => Parent, children => Kids,
+              {ok, P} = ese_mgr_sup:start_mgr(#{id => Id, level => Level, parent => Parent, children => Kids,
                                                   child_kind => Kind, epoch => E, fanout_limit => F}),
               ets:insert(Started, {{mgr, Id}, P}),
               P
           end,
-    Cl = [Mgr(CId, cluster, PId, [maps:get(id, S) || S <- Specs], sat)
+    Cl = [Mgr(CId, cluster, PId, [maps:get(id, S) || S <- Specs], entity)
           || {_, Planes} <- Tree, {PId, Clusters} <- Planes, {CId, Specs} <- Clusters],
     Pl = [Mgr(PId, plane, ShId, [CId || {CId, _} <- Clusters], mgr) || {ShId, Planes} <- Tree, {PId, Clusters} <- Planes],
     ShM = [Mgr(ShId, shell, root(), [PId || {PId, _} <- Planes], mgr) || {ShId, Planes} <- Tree],
@@ -107,8 +107,8 @@ build(Tree, E, F, Started) ->
     #{satellites => length(Sats), clusters => length(Cl), planes => length(Pl), shells => length(ShM)}.
 
 rollback(Started) ->
-    [supervisor:terminate_child(swarm_mgr_sup:name(swarm:partition(Id)), P) || {{mgr, Id}, P} <- ets:tab2list(Started)],
-    [begin supervisor:terminate_child(swarm_part_sup:name(swarm:partition(Id)), P), swarm:forget(Id) end
+    [supervisor:terminate_child(ese_mgr_sup:name(ese:partition(Id)), P) || {{mgr, Id}, P} <- ets:tab2list(Started)],
+    [begin supervisor:terminate_child(ese_part_sup:name(ese:partition(Id)), P), ese:forget(Id) end
      || {{sat, Id}, P} <- ets:tab2list(Started)],
     ok.
 

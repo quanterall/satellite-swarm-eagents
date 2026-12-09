@@ -13,3 +13,4 @@ data/
 runs/
 Mnesia*/
 .erlang.cookie
+_checkouts/

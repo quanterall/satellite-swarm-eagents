@@ -175,7 +175,7 @@ scenarios() ->
 init([]) ->
     process_flag(trap_exit, true),
     ets:new(?SATS, [named_table, public, set, {read_concurrency, true}]),
-    ok = swarm_events:init(),
+    ok = ese_events:init(),
     Ms = swarm_api_app:setting(sample_ms, "SWARM_API_SAMPLE_MS"),
     erlang:send_after(Ms, self(), sample),
     %% the runs kept on disk (swarm_run_store), newest first
@@ -199,7 +199,7 @@ handle_call({start, Body}, _From, S) ->
                             config_hash => hash(#{scenario => Scenario, params => P}), seed => maps:get(seed, P, 0),
                             reference_epoch_utc => <<"2027-01-01T00:00:00Z">>},
                     ets:delete_all_objects(?SATS),
-                    swarm_events:clear(),
+                    ese_events:clear(),
                     Self = self(),
                     ok = swarm_conj:reset(),
                     ok = swarm_formations:reset(),
@@ -211,11 +211,11 @@ handle_call({start, Body}, _From, S) ->
 handle_call({control, Id, Op}, _From, #{run := #{run_id := Id, state := St} = Run} = S) ->
     case {control_enabled(), Op, St} of
         {false, _, _} -> {reply, {error, 403, control_disabled}, S};
-        {_, pause, running} -> ok = swarm_clock:pause(), reply_state(Run#{state := paused}, S);
-        {_, resume, paused} -> ok = swarm_clock:run(), reply_state(Run#{state := running}, S);
+        {_, pause, running} -> ok = ese_clock:pause(), reply_state(Run#{state := paused}, S);
+        {_, resume, paused} -> ok = ese_clock:run(), reply_state(Run#{state := running}, S);
         {_, stop, X} when X =:= running; X =:= paused ->
             S1 = sample(S),
-            _ = catch swarm_clock:pause(),
+            _ = catch ese_clock:pause(),
             ok = swarm_conj:freeze(),
             ok = swarm_formations:freeze(),
             Stopped = Run#{state := stopped, stopped_wall => iso_now(), sim_time_ns => last_sim(S1)},
@@ -229,8 +229,8 @@ handle_call({control, Id, Op}, _From, #{run := #{run_id := Id, state := St} = Ru
             _ = swarm_api_app:eagent() andalso
                 [catch eagent_approvals:decide(maps:get(id, A), reject, <<"operator">>, <<"run stopped">>)
                  || A <- eagent_approvals:list(#{status => pending})],
-            _ = catch swarm_clock:stop(),
-            swarm_events:emit(run_stopped, info, [Id], #{}),
+            _ = catch ese_clock:stop(),
+            ese_events:emit(run_stopped, info, [Id], #{}),
             _ = application:stop(swarm),
             reply_state(Kept, S1);
         _ -> {reply, {error, 409, {not_allowed_in_state, St}}, S}
@@ -240,7 +240,7 @@ handle_call({control, _, _}, _From, S) ->
 handle_call(list, _From, #{run := R, history := H} = S) ->
     Live = case R of
         #{state := St} when St =:= running; St =:= paused ->
-            [public(R#{sim_time_ns => case catch swarm_clock:now() of #{sim_ns := T} -> T; _ -> null end})];
+            [public(R#{sim_time_ns => case catch ese_clock:now() of #{sim_ns := T} -> T; _ -> null end})];
         undefined -> [];
         _ -> [public(R)]
     end,
@@ -272,7 +272,7 @@ parts(Run, #{series := Se}) ->
     #{report => catch swarm_api_h:report(Run, Series),
       series => Series,
       sats => ets:tab2list(?SATS),
-      events => swarm_events:since(0, all, 1_000_000),
+      events => ese_events:since(0, all, 1_000_000),
       formations => catch_list(fun() -> swarm_formations:list() end),
       conjunctions => #{events => catch_list(fun() -> swarm_conj:events(0) end),
                         passes => catch_list(fun() -> swarm_conj:passes() end),
@@ -281,7 +281,7 @@ parts(Run, #{series := Se}) ->
 handle_info({provisioned, Id, Result}, #{run := #{run_id := Id} = Run} = S) ->
     case Result of
         {ok, Info} ->
-            swarm_events:emit(run_started, info, [Id], Info),
+            ese_events:emit(run_started, info, [Id], Info),
             {noreply, sample(S#{run := maps:merge(Run#{state := running}, Info), worker := undefined})};
         {error, Why} ->
             {noreply, S#{run := Run#{state := failed, error => fmt(Why)}, worker := undefined}}
@@ -304,14 +304,14 @@ provision(Id, Scenario, #{population := N, rate := Rate, planes_per_shell := Pl,
     try
         _ = application:stop(swarm),
         Eagent = maps:get(owners, P, <<"light">>) =:= <<"eagent">>,
-        application:set_env(swarm, eagent_owners, Eagent),
+        application:set_env(ese, eagent_owners, Eagent),
         application:set_env(swarm, perturbations, binary_to_atom(maps:get(perturbations, P, <<"none">>))),
         %% the Earth's pole at the run's reference epoch (for zonal)
         swarm_perturb:set_epoch(epoch_after_j2000(<<"2027-01-01T00:00:00Z">>)),
         application:set_env(swarm, navigation, binary_to_atom(maps:get(navigation, P, <<"exact">>))),
         case Eagent of
-            true -> application:set_env(swarm, eagent_device_api, <<"http://127.0.0.1:18492/sats">>);
-            false -> application:unset_env(swarm, eagent_device_api)
+            true -> application:set_env(ese, eagent_device_api, <<"http://127.0.0.1:18492/sats">>);
+            false -> application:unset_env(ese, eagent_device_api)
         end,
         {ok, _} = application:ensure_all_started(swarm),
         erlang:garbage_collect(),
@@ -328,10 +328,10 @@ provision(Id, Scenario, #{population := N, rate := Rate, planes_per_shell := Pl,
                     ++ [{swarm_conj, at, []} || Scenario =:= <<"collision">>];
             false -> []
         end,
-        {ok, C} = swarm_clock:start_link(#{run_id => Id, step_ns => ?STEP_NS, mode => accelerated, rate => Rate,
+        {ok, C} = ese_clock:start_link(#{run_id => Id, step_ns => ?STEP_NS, mode => accelerated, rate => Rate,
                                            on_step => OnStep}),
         unlink(C),
-        {ok, _} = swarm_clock:step(1),
+        {ok, _} = ese_clock:step(1),
         _ = maps:get(station_keeping, P, false) =:= true andalso station_keeping(),
         _ = Scenario =:= <<"formation">> andalso
             ok =:= swarm_formations:configure(#{run_id => Id, formations => maps:get(formations, P),
@@ -363,7 +363,7 @@ provision(Id, Scenario, #{population := N, rate := Rate, planes_per_shell := Pl,
                                           pc_threshold => float(maps:get(pc_threshold, P, 1.0e-4)),
                                           hard_body_m => float(maps:get(hard_body_m, P, 10.0)),
                                           repeatable => Repeatable}),
-        ok = swarm_clock:run(),
+        ok = ese_clock:run(),
         {ok, #{population_active => maps:get(satellites, Prov), provision_ms => erlang:monotonic_time(millisecond) - T0,
                memory_before_bytes => M0, acceleration_factor => Rate}}
     catch C2:E -> {error, {C2, E}}
@@ -371,12 +371,12 @@ provision(Id, Scenario, #{population := N, rate := Rate, planes_per_shell := Pl,
 
 %% every plane holds its provisioned altitude (the mean of its satellites' a - Re)
 station_keeping() ->
-    #{sim_ns := Now} = swarm_clock:now(),
+    #{sim_ns := Now} = ese_clock:now(),
     Re = swarm_orbit:earth_radius(),
-    Alt = fun(Id) -> #{pos_m := R, vel_mps := V} = sat_owner:physics_state(swarm:whereis(Id)),
+    Alt = fun(Id) -> #{pos_m := R, vel_mps := V} = sat_owner:physics_state(ese:whereis(Id)),
                      (-swarm_orbit:mu() / (2 * swarm_orbit:energy(R, V)) - Re) / 1000 end,
-    ByPlane = maps:groups_from_list(fun(Id) -> plane_of(Id) end, [Id || {Id, _} <- ets:tab2list(swarm_owners)]),
-    [swarm_mgr:set_goal(swarm_mgr:whereis(P), #{goal_id => <<"station-keeping-", P/binary>>,
+    ByPlane = maps:groups_from_list(fun(Id) -> plane_of(Id) end, [Id || {Id, _} <- ets:tab2list(ese_owners)]),
+    [ese_mgr:set_goal(ese_mgr:whereis(P), #{goal_id => <<"station-keeping-", P/binary>>,
                                                  deadline_sim_ns => Now + 3600_000_000_000,
                                                  payload => #{goal_type => station_keeping, tolerance_km => 0.5,
                                                               target_alt_km => lists:sum([Alt(I) || I <- Ids]) / length(Ids)}},
@@ -420,7 +420,7 @@ value(K, _, _) -> throw({out_of_range, K}).
 
 sample(#{run := Run, series := Se} = S) ->
     T0 = erlang:monotonic_time(millisecond),
-    Ids = [Id || {Id, _} <- catch_list(fun() -> ets:tab2list(swarm_owners) end)],
+    Ids = [Id || {Id, _} <- catch_list(fun() -> ets:tab2list(ese_owners) end)],
     Rows = pmap(fun read_sat/1, Ids),
     ets:insert(?SATS, [R || R <- Rows, R =/= undefined]),
     Ms = erlang:monotonic_time(millisecond) - T0,
@@ -433,7 +433,7 @@ sample(#{run := Run, series := Se} = S) ->
     S#{series := lists:sublist([Point | Se], ?KEEP_POINTS), counts := Counts, seq := Seq, base := Base}.
 
 read_sat(Id) ->
-    case swarm:whereis(Id) of
+    case ese:whereis(Id) of
         undefined -> undefined;
         Pid ->
             try
@@ -447,7 +447,7 @@ read_sat(Id) ->
     end.
 
 point(Run, Rows, Counts, Base, SampleMs, Se) ->
-    #{sim_ns := Sim} = case catch swarm_clock:now() of #{sim_ns := _} = X -> X; _ -> #{sim_ns => null} end,
+    #{sim_ns := Sim} = case catch ese_clock:now() of #{sim_ns := _} = X -> X; _ -> #{sim_ns => null} end,
     Wall = erlang:system_time(millisecond),
     ByL = lists:foldl(fun({_, #{lifecycle := L}}, M) -> maps:update_with(L, fun(C) -> C + 1 end, 1, M) end,
                       maps:from_list([{L, 0} || L <- ?LIFECYCLES]), Rows),
@@ -475,14 +475,14 @@ point(Run, Rows, Counts, Base, SampleMs, Se) ->
                                  maps:get(kind, A, null) =:= <<"write">>]);
             false -> null
         end,
-        events => swarm_events:count()},
+        events => ese_events:count()},
       maps:merge(formation_point(), Counts))).
 
-%% From the swarm's own metrics (swarm_metrics, sampled every second): what the
+%% From the swarm's own metrics (ese_metrics, sampled every second): what the
 %% contract's §17.2 names, where the engine measures it; nothing it does not
 %% measure (latency to completion, stale results) is invented.
 engine_metrics() ->
-    case catch swarm_metrics:last(1) of
+    case catch ese_metrics:last(1) of
         [#{node := Node, rates := Rates, latency_us := Lat, classes := Classes}] ->
             Ms = fun(X) -> X / 1000 end,
             Accept = case maps:get(command_us, Lat, #{}) of
@@ -523,7 +523,7 @@ formation_point() ->
 
 %% commands by outcome and the Safety Validator's reasons, counted from the events
 count_events(Counts, Seq) ->
-    Evs = swarm_events:since(Seq, [command_decided, agent_run, approval_requested, approval_decided], 1_000_000),
+    Evs = ese_events:since(Seq, [command_decided, agent_run, approval_requested, approval_decided], 1_000_000),
     Inc = fun(K, M) -> maps:update_with(K, fun(X) -> X + 1 end, 1, M) end,
     C = lists:foldl(fun(#{event_type := agent_run}, M) -> Inc(<<"agent_runs">>, M);
                        (#{event_type := approval_requested}, M) -> Inc(<<"approvals.requested">>, M);
@@ -548,7 +548,7 @@ severity(_) -> warning.
 %% -- helpers ---------------------------------------------------------------------------
 
 reply_state(Run, S) ->
-    Sim = case catch swarm_clock:now() of #{sim_ns := T} -> T; _ -> null end,
+    Sim = case catch ese_clock:now() of #{sim_ns := T} -> T; _ -> null end,
     {reply, {ok, #{run_id => maps:get(run_id, Run), state => maps:get(state, Run), sim_time_ns => Sim}}, S#{run := Run}}.
 
 archive(#{run := undefined, history := H}) -> H;

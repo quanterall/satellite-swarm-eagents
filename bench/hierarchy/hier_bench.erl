@@ -24,8 +24,8 @@ pop(N, Fanout) ->
     gc(), M1 = erlang:memory(total), P1 = erlang:system_info(process_count),
     Managers = maps:get(clusters, Prov) + maps:get(planes, Prov) + maps:get(shells, Prov) + 1,
     Goals = [goal(I) || I <- lists:seq(1, 3)],
-    {ok, C} = swarm_clock:start_link(#{run_id => <<"hb">>, step_ns => 30 * ?S}), unlink(C),
-    {ok, _} = swarm_clock:step(1),
+    {ok, C} = ese_clock:start_link(#{run_id => <<"hb">>, step_ns => 30 * ?S}), unlink(C),
+    {ok, _} = ese_clock:step(1),
     Steps = [step(N) || _ <- lists:seq(1, 5)],
     R = #{instances => N, provision => Prov#{managers => Managers},
           memory_per_satellite_bytes => (M1 - M0) / N, processes_added => P1 - P0,
@@ -33,14 +33,14 @@ pop(N, Fanout) ->
           step_ms => [S || {S, _} <- Steps], aggregate_after_step_ms => [A || {_, A} <- Steps],
           memory_total => erlang:memory(total)},
     io:format("== ~p: ~p~n", [N, R]),
-    swarm_clock:stop(),
+    ese_clock:stop(),
     application:stop(swarm),
     R.
 
 goal(I) ->
     G = <<"bench-goal-", (integer_to_binary(I))/binary>>,
     T = now_us(),
-    {ok, Counts} = swarm_mgr:run_goal(swarm_provision:root(),
+    {ok, Counts} = ese_mgr:run_goal(swarm_provision:root(),
                                       #{goal_id => G, payload => #{goal_type => station_keeping},
                                         deadline_sim_ns => 3600 * ?S}, 600000),
     {(now_us() - T) / 1000, Counts}.
@@ -48,13 +48,13 @@ goal(I) ->
 %% one clock step, then wait until the orchestrator's aggregate for it covers everyone
 step(N) ->
     T = now_us(),
-    {ok, To} = swarm_clock:step(1),
+    {ok, To} = ese_clock:step(1),
     Step = now_us(),
     wait_aggregate(To, N),
     {(Step - T) / 1000, (now_us() - Step) / 1000}.
 
 wait_aggregate(To, N) ->
-    case swarm_mgr:info(swarm_provision:root()) of
+    case ese_mgr:info(swarm_provision:root()) of
         #{latest := {To, #{n := N}, _}} -> ok;
         _ -> timer:sleep(1), wait_aggregate(To, N)
     end.

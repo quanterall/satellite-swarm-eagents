@@ -17,7 +17,7 @@ write_manifest "$RUN"
 erlc -o "$RUN/ebin" "$HERE/stability_bench.erl"
 echo "==> $(git -C "$REPO" rev-parse --short HEAD), $N satellites, $M minutes, procedures $P, run in $RUN"
 guarded_run erl -noshell -pa "$RUN/ebin" -pa "$REPO"/_build/default/lib/*/ebin +P 4000000 \
-    -swarm metrics_log "\"$RUN/metrics.jsonl\"" -swarm metrics_sample 2000 \
+    -ese metrics_log "\"$RUN/metrics.jsonl\"" -ese metrics_sample 2000 \
     -eval '
         try stability_bench:main(init:get_plain_arguments()) of _ -> halt(0)
         catch C:E:St -> io:format(standard_error, "~p:~p~n~p~n", [C, E, St]), halt(2) end.' \

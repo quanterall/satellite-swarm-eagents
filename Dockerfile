@@ -5,7 +5,6 @@
 # Runs one Erlang node: the constellation and the interface on :8600. Settings are
 # environment variables (apps/swarm_api/src/swarm_api_app.erl); the bearer token is
 # a file mounted at SWARM_API_TOKEN_FILE. deploy/engine.sh starts it.
-# Simulation only: no adapter, credential or route to any real spacecraft.
 
 # eagent, built from its own repository (the named build context `eagent`, see
 # deploy/engine.sh), as eagent's own image builds it: for runs with owners = eagent.

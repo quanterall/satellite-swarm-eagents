@@ -2,8 +2,7 @@
 
 `apps/swarm_api`: the interface a visualisation client reads (written to its contract, v0.1, as reviewed on
 6 December 2026). HTTP/1.1 and JSON; every answer carries `schema_version` (1). A value the
-engine does not produce is omitted, never zero-filled. **Simulation only:** nothing here reaches a real spacecraft
-or ground system.
+engine does not produce is omitted, never zero-filled.
 
 ## Running it
 
@@ -50,7 +49,7 @@ escalated) and `misses_kept` (each, once passed, at least 95% of `target_m`).
 
 ## Metrics from the engine itself
 
-Besides the run's own figures, the series carries what the engine measures (`swarm_metrics`): `scheduler_util`,
+Besides the run's own figures, the series carries what the engine measures (`ese_metrics`): `scheduler_util`,
 `reductions_per_s`, `msgs_per_s.<type>`, the owners' `mailbox_len_p50|p95|p99|max`, `physics_ms_p95` (an owner's
 step, physics included) and `latency_accept_ms_p50|p95|p99` (a command's handling, once there are commands).
 Latency to completion and stale results are not measured and so not served.

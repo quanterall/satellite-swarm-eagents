@@ -8,7 +8,7 @@ only a process of its own can do.
 ```
 bench/light_owner/run.sh                    # 1000 10000 100000
 bench/light_owner/run.sh 1000000
-SSE_ERL_ARGS="-swarm partitions 128" bench/light_owner/run.sh 100000
+SSE_ERL_ARGS="-ese partitions 128" bench/light_owner/run.sh 100000
 ```
 
 It needs Erlang/OTP 27 and rebar3. The node runs only the `swarm` application: no eagent, no model, no

@@ -31,28 +31,28 @@ main([Out, WallArg | Pops]) ->
     io:format("report: ~s~n", [Out]).
 
 run(N, WallS, Eagent) ->
-    application:set_env(swarm, eagent_owners, Eagent),
+    application:set_env(ese, eagent_owners, Eagent),
     {ok, _} = application:ensure_all_started(swarm),
     gc(), M0 = erlang:memory(total),
     T0 = now_ms(),
     {ok, Prov} = swarm_provision:run(#{target => N}),
     ProvMs = now_ms() - T0,
     gc(), M1 = erlang:memory(total),
-    Ids = lists:sort([Id || {Id, _} <- ets:tab2list(swarm_owners)]),
+    Ids = lists:sort([Id || {Id, _} <- ets:tab2list(ese_owners)]),
     Faulty = [Id || {I, Id} <- lists:enumerate(Ids), I rem 100 =:= 0],
     %% 60x real time: a 30 s step every half second of wall time, the pace eagent's
     %% wall-clock monitor and metric windows are built for (both runs alike)
-    {ok, C} = swarm_clock:start_link(#{run_id => <<"eo">>, step_ns => 30 * ?S, mode => accelerated, rate => 60}),
+    {ok, C} = ese_clock:start_link(#{run_id => <<"eo">>, step_ns => 30 * ?S, mode => accelerated, rate => 60}),
     unlink(C),
-    {ok, T} = swarm_clock:step(1),
+    {ok, T} = ese_clock:step(1),
     _ = T,
     %% a lasting fault: failed battery cells (capacity 200 Wh, below the 400 Wh limit)
-    [ok = sat_owner:inject_fault(swarm:whereis(Id), battery) || Id <- Faulty],
+    [ok = sat_owner:inject_fault(ese:whereis(Id), battery) || Id <- Faulty],
     Watch = spawn_link(fun() -> watch(0) end),
-    ok = swarm_clock:run(),
+    ok = ese_clock:run(),
     timer:sleep(WallS * 1000),
-    ok = swarm_clock:pause(),
-    #{stats := #{steps := NSteps, step_us_total := Tot, step_us_max := Max}} = swarm_clock:info(),
+    ok = ese_clock:pause(),
+    #{stats := #{steps := NSteps, step_us_total := Tot, step_us_max := Max}} = ese_clock:info(),
     Steps = {NSteps, Tot / max(1, NSteps) / 1000, Max / 1000},
     Watch ! {stop, self()},
     IntakePeak = receive {peak, X} -> X end,
@@ -68,7 +68,7 @@ run(N, WallS, Eagent) ->
                          lag_behind_real_time => lag(),
                          metric_intake_mailbox_peak => IntakePeak}),
     io:format("== ~p ~s: ~p~n", [N, case Eagent of true -> "eagent"; false -> "control" end, R]),
-    swarm_clock:stop(),
+    ese_clock:stop(),
     application:stop(swarm),
     %% eagent's own state starts empty for the next run
     [catch device_profiles:delete_profile(Id) || #{<<"id">> := Id} <- catch_list(fun device_profiles:list_profiles/0)],
@@ -77,7 +77,7 @@ run(N, WallS, Eagent) ->
 
 %% did the run keep its 60x pace? simulated time reached against what 60x of the wall time allows
 lag() ->
-    #{sim_ns := T} = swarm_clock:now(),
+    #{sim_ns := T} = ese_clock:now(),
     T / 1.0e9.
 
 watch(Peak) ->
@@ -104,7 +104,7 @@ eagent_evidence(Ids, Faulty) ->
     Answers = [ask(Id) || Id <- Sample],
     Lat = lists:sort([Ms || {ok, Ms} <- Answers]),
     #{eagent_instances => length(catch_list(fun device_profiles:list_profiles/0)),
-      eagent_series => ets:info(device_metrics_series, size), readings_refused_by_eagent => swarm_eagent:rejected(),
+      eagent_series => ets:info(device_metrics_series, size), readings_refused_by_eagent => ese_eagent:rejected(),
       monitor_checked_satellites => Checked,
       faulty => length(Faulty),
       faulty_with_eagent_battery_alert => length([F || F <- Faulty, lists:member(F, BatteryAlerted)]),
@@ -115,7 +115,7 @@ eagent_evidence(Ids, Faulty) ->
       %% why eagent missed a faulty satellite: what its monitor saw, what its store holds
       missed => [#{sat => F, monitor => maps:get(F, Status, none),
                    battery_series => catch device_metrics:summary(F, <<"battery_wh">>, #{window_ms => 120000}),
-                   owner => maps:with([alerts, lifecycle, battery_wh], sat_owner:status(swarm:whereis(F)))}
+                   owner => maps:with([alerts, lifecycle, battery_wh], sat_owner:status(ese:whereis(F)))}
                  || F <- lists:sublist([F || F <- Faulty, not lists:member(F, BatteryAlerted)], 3)]}.
 
 ask(Id) ->

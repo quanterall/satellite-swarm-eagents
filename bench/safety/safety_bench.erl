@@ -13,23 +13,23 @@
 
 main([Out, AuditDir | Pops]) ->
     application:load(swarm),
-    application:set_env(swarm, audit_dir, AuditDir),
+    application:set_env(ese, audit_dir, AuditDir),
     R = [pop(list_to_integer(N)) || N <- Pops],
     ok = file:write_file(Out, json(#{otp_release => list_to_binary(erlang:system_info(otp_release)),
                                      schedulers => erlang:system_info(schedulers_online),
-                                     policy => maps:with([version], swarm_safety:default_policy()),
+                                     policy => maps:with([version], ese_safety:default_policy()),
                                      populations => R})),
     io:format("report: ~s~n", [Out]).
 
 pop(N) ->
     {ok, _} = application:ensure_all_started(swarm),
     {ok, _} = swarm_provision:run(#{target => N}),
-    Ids = [Id || {Id, _} <- lists:sort(ets:tab2list(swarm_owners))],
+    Ids = [Id || {Id, _} <- lists:sort(ets:tab2list(ese_owners))],
     Tenth = [Id || {I, Id} <- lists:enumerate(Ids), I rem 10 =:= 0],
     B10 = burst(Tenth, 64, <<"b10-">>),
     B100 = burst(Ids, 256, <<"b100-">>),
     R = #{instances => N, burst_10pct => B10, burst_100pct => B100,
-          validator => maps:without([], swarm_safety_shard:all_stats()),
+          validator => maps:without([], ese_safety_shard:all_stats()),
           memory_total => erlang:memory(total)},
     io:format("== ~p: ~p~n", [N, R]),
     application:stop(swarm),
@@ -48,7 +48,7 @@ burst(Ids, Clients, Prefix) ->
       outcomes => lists:foldl(fun({_, S}, M) -> M#{S => maps:get(S, M, 0) + 1} end, #{}, Res)}.
 
 one(Id, Prefix) ->
-    Pid = swarm:whereis(Id),
+    Pid = ese:whereis(Id),
     #{state_version := V, sim_ns := Now, manager_epoch := E} = sat_owner:status(Pid),
     Key = <<Prefix/binary, Id/binary>>,
     T = now_us(),

@@ -1,6 +1,6 @@
 # satellite-swarm-eagents: technical report
 
-Version 0.7.0, 9 December 2026. Quanterall. Apache-2.0.
+Version 0.8.0, 9 December 2026. Quanterall. Apache-2.0.
 
 Every figure here comes from a run archived with its configuration, raw report and console log
 ([results/history](results/history/HISTORY.md)), or from a test in the repository. The detailed write-ups are in
@@ -40,24 +40,31 @@ the operations on top (collision avoidance, formations). A scale is claimed only
 
 ## 2. The system
 
-The engine is eSE, the eagent Swarm Engine (`apps/swarm`, with its interface `apps/swarm_api`).
+The engine is eSE, the eagent Swarm Engine. Since 0.8.0 it is a repository of its own,
+[eagent-swarm-engine](https://github.com/quanterall/eagent-swarm-engine) (v0.2.0, a rebar3 dependency here), for any kind
+of entity: the owners (light processes and full eagents), the Safety Validator's generic checks, the clock, the
+managers, recovery and procedures. This repository is its first domain, the satellites (`apps/swarm`: `sat_entity`,
+`sat_rules` and the orbital modules), with their HTTP interface (`apps/swarm_api`). Every result in this report was
+measured before the split, with the same code in one repository; the tests and the PQCF gate pass after it
+([ese.md](ese.md)).
 
-- **The satellite's owner** (`sat_owner`): one process per satellite, holding its state and version, telemetry and
+- **The satellite's owner** (eSE's `ese_owner` with `sat_entity`; `sat_owner` is its API): one process per satellite, holding its state and version, telemetry and
   alerts. It accepts a command only at the current state version, before its deadline and from its current manager's
   epoch, answers a repeated command from its record, and goes into safe hold on invalid critical state.
-- **The hierarchy** (`swarm_mgr`): constellation, shell, plane and cluster managers; goals go down with a fan-out
+- **The hierarchy** (`ese_mgr`): constellation, shell, plane and cluster managers; goals go down with a fan-out
   limit and aggregates come up, so no process talks to every satellite. A restarted manager takes the next epoch, and
   its satellites refuse the old one.
 - **The physics** (`swarm_orbit`, `swarm_perturb`, `swarm_physics`, `swarm_power`): pure, versioned calculations the
   owner checks before committing: exact Kepler motion, the full J2 force and exponential-atmosphere drag (fourth-order
   splitting, 30 s substeps), burns by RK4, power and thermal.
-- **The clock** (`swarm_clock`): integer-nanosecond simulation time, a barrier per partition, ordered events,
+- **The clock** (`ese_clock`): integer-nanosecond simulation time, a barrier per partition, ordered events,
   checkpoints, and step hooks for managers that must act at exact times (section 4.8).
-- **The Safety Validator** (`swarm_safety`): every burn passes it.
+- **The Safety Validator** (eSE's `ese_safety`, with a satellite's rules `sat_rules`): every burn passes it.
 - **Operations:** conjunction screening and avoidance (`swarm_conjunction`, `swarm_avoid`, `swarm_conj`), collision
   probability (`swarm_pc`), formations (`swarm_relative`, `swarm_formation`, `swarm_formations`), navigation
   (`swarm_nav`, `swarm_navfilter`).
-- **eagent owners** (`swarm_eagent`): a full eagent instance for every satellite and cluster, in the same node.
+- **eagent owners** (eSE's `ese_eagent`, with the satellite's part in `sat_entity`): a full eagent instance for every
+  satellite and cluster, in the same node.
 - **The HTTP interface** (`apps/swarm_api`, [API.md](API.md)): runs and their control, for a visualisation client.
   TechUPGRADE's views use it ([the demonstration](https://demo.quanterall.com/techupgrade-swarm.mp4?v=177149362)).
 
@@ -259,7 +266,7 @@ return error was invisible until a case that had not been measured was.
 
 ## 7. Reproducing
 
-Erlang/OTP 27 and rebar3. `rebar3 compile`; `tools/test.sh` (with `PQCF_DIR` set to a PQCF checkout, the physics gate
+Erlang/OTP 27 and rebar3. `rebar3 compile` (it fetches eSE from GitHub at the tag in `rebar.config`); `tools/test.sh` (with `PQCF_DIR` set to a PQCF checkout, the physics gate
 too); each result's harness is in `bench/`, and each write-up names its runs. The engine with its interface:
 `SWARM_API_AUTH=off SWARM_API_PORT=18610 erl -pa _build/default/lib/*/ebin -eval
 'application:ensure_all_started(swarm_api)'`, then the scenarios through [API.md](API.md).
