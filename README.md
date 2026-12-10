@@ -97,7 +97,9 @@ Spark.
   Orekit ([Orekit](docs/results/verification-orekit.md)) and Basilisk ([Basilisk](docs/results/verification-basilisk.md)). As a model of reality the physics is simplified:
   against Orekit's full force model a low orbit is 15–18 km off after a day, mostly the gravity field's terms that
   depend on longitude ([fidelity](docs/results/fidelity-orekit.md)); J2–J4 about the pole of date are a run option
-  (`zonal`), closing 0.6–1.5 km of it. (The first J2 model, in 0.2.0 and 0.3.0, was 820 km off after a
+  (`zonal`), closing 0.6–1.5 km of it. The field to degree and order 8 with the Earth's rotation, from PQCF, is a run option
+  (`geopotential`, `geopotential_drag`): within 2 m a day of Orekit's same field and 235–477 m of its fullest model,
+  at about nine times the cost of J2 and drag for now ([fidelity](docs/results/fidelity-orekit.md)). (The first J2 model, in 0.2.0 and 0.3.0, was 820 km off after a
   day; its results were measured again.) Under both, formations stay within 30 m (worst 28 m). Collision screening,
   the avoidance planner and the debris objects move on the same physics as the satellites: six debris objects at once
   are resolved at 2.2 km, and the planned miss is within 0.3% of the one flown 3–6 h ahead
@@ -120,8 +122,8 @@ Spark.
 **Not demonstrated:** one million fully operational satellite agents; more than one node; 100,000 satellites with
 every Phase 2 subsystem (the gate has not run); real eagent owners beyond 20,000; the real model with formation
 owners (a scripted stand-in so far); coordinated escapes for satellites threatened at once a few kilometres apart;
-a covariance from orbit determination (an along-track uncertainty growing with the time to the encounter is modelled); gravity harmonics beyond
-J2, a time-varying atmosphere and more detailed environmental models. [docs/STATUS.md](docs/STATUS.md) lists every requirement as implemented, partial or not yet.
+a covariance from orbit determination (an along-track uncertainty growing with the time to the encounter is modelled); the gravity field beyond
+degree 8, a time-varying atmosphere and more detailed environmental models. [docs/STATUS.md](docs/STATUS.md) lists every requirement as implemented, partial or not yet.
 
 ## Running it
 
@@ -163,8 +165,16 @@ ENGINE_NETWORK=<docker network> deploy/engine.sh                                
   - `ese_procedures`: procedures with a lifecycle and approvals.
 - **`apps/swarm`**, the satellites as eSE's domain:
   - `sat_entity`, `sat_rules`, `sat_owner`: the satellite, its burns' safety rules, and the satellite owner's API.
-  - `swarm_orbit`, `swarm_physics`, `swarm_perturb`, `swarm_power`: orbits, low-thrust burns (RK4), J2–J4 and
-    drag, power and thermal, as pure, versioned calculations the owner checks before committing.
+  - `swarm_orbit`, `swarm_physics`, `swarm_perturb`, `swarm_geopotential`, `swarm_power`: orbits, low-thrust burns
+    (RK4), J2–J4, the gravity field to degree 8 and drag, power and thermal, as pure, versioned calculations the owner
+    checks before committing.
+  - **Their math is moving to PQCF** ([quanterall/pqcf](https://github.com/quanterall/pqcf), implemented there and
+    certified with Lean 4), so that it is written once and verified:
+    - **already moved:** the vectors, two-body motion, zonal terms, integrators, the gravity field, the Earth's
+      orientation and time scales;
+    - **listed and on their way:** relative motion, screening, estimation, collision probability and the atmosphere.
+
+    The engine keeps its constants and the wiring ([inventory](docs/requests/PQCF-math-inventory.md)).
   - `swarm_conjunction`, `swarm_screen`, `swarm_avoid`: screening and the cluster's avoidance maneuver.
   - `swarm_eagent`: a full eagent instance as each satellite's owner agent.
 - **`apps/swarm_api`**: the HTTP interface, the run control, and conjunctions and avoidance inside a run.

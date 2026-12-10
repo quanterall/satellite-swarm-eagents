@@ -5,3 +5,13 @@ Licensed under the Apache License, Version 2.0 (LICENSE).
 
 It builds on eagent (https://github.com/quanterall/eagent), Copyright 2026
 Quanterall, Apache-2.0, which keeps its own NOTICE and credits.
+
+It uses PQCF (https://github.com/quanterall/pqcf), Copyright 2026 Quanterall,
+Apache-2.0, for its mathematics (implemented and certified with Lean 4 there).
+
+Data it ships (apps/swarm/priv), as distributed in orekit-data
+(https://gitlab.orekit.org/orekit/orekit-data):
+- eigen-6s.gfc: the gravity field model EIGEN-6S, GFZ Potsdam and GRGS Toulouse
+  (Foerste et al., EGU2011-3242-2, 2011), from ICGEM (https://icgem.gfz-potsdam.de).
+- finals2000A.all: Earth orientation parameters of the IERS Rapid Service/Prediction
+  Centre (US Naval Observatory), IERS Bulletin A.

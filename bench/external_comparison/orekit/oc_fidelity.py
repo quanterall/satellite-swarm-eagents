@@ -35,7 +35,10 @@ for case in sorted({k[0] for k in eng}, key=lambda c: int(c.split("-")[1])):
          "engine_vs_orekit_full_msis_m": dist(eng[(case, "j2_drag")], O("drag_msis")),
          "zonal_engine_vs_orekit_zonal4_m": dist(eng[(case, "zonal")], O("zonal4")),
          "zonal_engine_vs_orekit_full_table_m": dist(eng[(case, "zonal_drag")], O("drag_table")),
-         "zonal_engine_vs_orekit_full_msis_m": dist(eng[(case, "zonal_drag")], O("drag_msis"))}
+         "zonal_engine_vs_orekit_full_msis_m": dist(eng[(case, "zonal_drag")], O("drag_msis")),
+         "geo_engine_vs_orekit_field8_m": dist(eng[(case, "geopotential")], O("field8")),
+         "geo_engine_vs_orekit_full_table_m": dist(eng[(case, "geopotential_drag")], O("drag_table")),
+         "geo_engine_vs_orekit_full_msis_m": dist(eng[(case, "geopotential_drag")], O("drag_msis"))}
     rows.append(r)
 json.dump({"reference": "Orekit 13.1.10: EIGEN-6S 70x70 (ITRF, IERS 2010), Sun and Moon (DE-440), SRP Cr 1.5, "
            "drag in the engine's table or NRLMSISE-00 (CSSI); epoch 2025-06-01 UTC; 1e-4 m",

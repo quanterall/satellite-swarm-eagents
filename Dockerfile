@@ -43,6 +43,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 WORKDIR /app
 COPY --from=eagent_build /eagent /eagent
 COPY --from=builder /src/_build/default/lib ./lib
+# the apps' data (rebar3 links an app's priv to its source, which the image does not have): the
+# gravity field and the Earth orientation data of the geopotential (apps/swarm/priv)
+COPY apps/swarm/priv ./lib/swarm/priv
 RUN mkdir -p /data/eagent/vectordb /data/eagent/profiles /data/eagent/metrics /data/eagent/procedures \
              /data/eagent/stats /data/eagent/agentlearn \
  && echo '["/eagent/config/sys.config"].' > /app/sys.config

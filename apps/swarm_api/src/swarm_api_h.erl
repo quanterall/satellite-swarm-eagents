@@ -102,7 +102,13 @@ run_get([<<"conjunctions">>], _, R) ->
                              now_state(R0, V0, Ep))
                   || #{id := I, epoch_ns := Ep, pos_m := R0, vel_mps := V0, target := T} <- conj(objects, 0)],
       %% object_layout train: the train's satellites' least distances from one another
-      train => case ctx() of {stored, _} -> null; _ -> swarm_conj:train() end,
+      train => case ctx() of
+                   {stored, Id} -> case swarm_run_store:read(Id, conjunctions) of
+                                       {ok, #{train := T}} -> T;
+                                       _ -> null                        %% stored before the train was kept
+                                   end;
+                   _ -> swarm_conj:train()
+               end,
       risk_classes => #{high => <<"miss below target_m">>, medium => <<"below 2 x target_m">>, low => <<"otherwise">>}};
 run_get([<<"metrics">>], _, R) -> metrics(cowboy_req:parse_qs(R));
 run_get([<<"formations">>], Run, R) ->

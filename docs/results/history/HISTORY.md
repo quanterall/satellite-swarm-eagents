@@ -175,6 +175,17 @@ evening), console log and metrics. Runs that ended without a report are listed i
 | 2026-12-09 | 13:42:42 | train-warning | 30a6203 | [no](train-warning-20261209-134242/) |  | `{}` |
 | 2026-12-09 | 17:28:51 | train-returns | 51bf725 | [no](train-returns-20261209-172851/) |  | `{}` |
 | 2026-12-09 | 19:47:27 | pqcf-reference | f5a9886 | [yes](pqcf-reference-20261209-194727/) |  | `{}` |
+| 2026-12-09 | 22:12:47 | orekit-fidelity | 5ccf45b | [yes](orekit-fidelity-20261209-221247/) |  | `{}` |
+| 2026-12-09 | 22:14:08 | pqcf-reference | e2b324d | [yes](pqcf-reference-20261209-221408/) |  | `{}` |
+| 2026-12-10 | 08:30:15 | orekit-fidelity | 3c73808 | [yes](orekit-fidelity-20261210-083015/) |  | `{}` |
+| 2026-12-10 | 08:31:20 | pqcf-reference | 727bd80 | [no](pqcf-reference-20261210-083120/) |  | `{}` |
+| 2026-12-10 | 08:31:27 | pqcf-reference | 727bd80 | [no](pqcf-reference-20261210-083127/) |  | `{}` |
+| 2026-12-10 | 08:31:52 | pqcf-reference | 4fa9822 | [yes](pqcf-reference-20261210-083152/) |  | `{}` |
+| 2026-12-10 | 14:57:01 | geopotential-scenarios | 80b45d3 | [no](geopotential-scenarios-20261210-145701/) |  | `{}` |
+| 2026-12-10 | 15:04:04 | pqcf-reference | 6684e0b | [yes](pqcf-reference-20261210-150404/) |  | `{}` |
+| 2026-12-10 | 15:13:49 | pqcf-reference | 5d8ef54 | [yes](pqcf-reference-20261210-151349/) |  | `{}` |
+| 2026-12-10 | 15:47:03 | pqcf-reference | b3347d4 | [yes](pqcf-reference-20261210-154703/) |  | `{}` |
+| 2026-12-10 | 19:09:23 | pqcf-reference | ef3941c | [yes](pqcf-reference-20261210-190923/) |  | `{}` |
 
 - `+` after the commit: the run was made with uncommitted changes in the working tree.
 - `≤` before the commit: a run from before the manifest existed; the commit is the latest one before the run

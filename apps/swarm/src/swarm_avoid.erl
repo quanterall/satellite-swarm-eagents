@@ -23,6 +23,10 @@
 %% swarm_physics and the coast after it screened (swarm_conjunction). Of the two
 %% directions the one needing less delta-v is taken.
 %%
+%% t0_s: the simulation time of the states given (seconds since the run's start), for the
+%% perturbation modes whose force depends on the time (the geopotential: the Earth turns
+%% under the orbit; swarm_perturb:timed/1). Without it those modes are refused.
+%%
 %% delay_s (default 0): the burns start that long from now (an owner agent's run
 %% and its approval): the satellites coast until then, and the plan is made for it.
 %%
@@ -49,7 +53,7 @@
 %% clears the object (too little warning).
 -module(swarm_avoid).
 
--export([plan/1, predict/4, predict/5]).
+-export([plan/1, predict/4, predict/5, predict/6]).
 
 -define(DV0, 0.001).             %% first delta-v tried, m/s
 -define(BISECT, 12).
@@ -93,6 +97,7 @@ worst_with(_, _, _) -> 0.0.
 
 plan_keeping(#{sats := Sats, object := Obj, tca_s := Tca, target_m := Target, horizon_s := H} = Req, Keep) ->
     Step = maps:get(step_s, Req, 60.0),
+    T0 = t0(Req),
     Others = maps:get(others, Req, []),
     MaxBurn = maps:get(max_burn_s, ese_safety:policy()),
     %% the longest burn allowed, for the heaviest, weakest satellite of the cluster;
@@ -105,17 +110,17 @@ plan_keeping(#{sats := Sats, object := Obj, tca_s := Tca, target_m := Target, ho
     %% perturbations on, predicting it again for every try and satellite made a plan take
     %% tens of seconds)
     Grid = max(1, ceil(H / Step)),
-    ObjTraj = swarm_conjunction:trajectory(Obj, 0.0, Grid * Step, Step),
-    Before = [{Id, maps:get(miss_m, swarm_conjunction:closest_traj(swarm_conjunction:trajectory(rv(S), 0.0, Grid * Step, Step), ObjTraj))}
+    ObjTraj = swarm_conjunction:trajectory(Obj, 0.0, Grid * Step, Step, T0),
+    Before = [{Id, maps:get(miss_m, swarm_conjunction:closest_traj(swarm_conjunction:trajectory(rv(S), 0.0, Grid * Step, Step, T0), ObjTraj))}
               || {Id, S} <- Sats],
-    MissOf = fun(S, Dir, Dv) -> miss_after(S, ObjTraj, Dir, Dv, Step, Delay) end,
+    MissOf = fun(S, Dir, Dv) -> miss_after(S, ObjTraj, Dir, Dv, Step, Delay, T0) end,
     %% the other passes to keep clear, each object's trajectory once
-    KeepTraj = [{KSat, KObj, swarm_conjunction:trajectory(KRv, 0.0, Grid * Step, Step), KT}
+    KeepTraj = [{KSat, KObj, swarm_conjunction:trajectory(KRv, 0.0, Grid * Step, Step, T0), KT}
                 || #{sat := KSat, object := KObj, rv := KRv, target_m := KT} <- Keep],
     %% a satellite's least miss over the object and its passes to keep, each scaled to
     %% this plan's target
     MissAll = fun({Id, S}, Dir, Dv) ->
-                  P = predict(S, Dir, Dv, Step, Delay),
+                  P = predict(S, Dir, Dv, Step, Delay, T0),
                   lists:min([maps:get(miss_m, against(P, ObjTraj)) |
                              [maps:get(miss_m, against(P, KT)) * Target / KTgt || {KId, _, KT, KTgt} <- KeepTraj, KId =:= Id]])
               end,
@@ -164,10 +169,10 @@ plan_keeping(#{sats := Sats, object := Obj, tca_s := Tca, target_m := Target, ho
             {error, {no_safe_maneuver, #{best_miss_m => element(1, Best), direction => element(2, Best),
                                          max_dv_mps => MaxDv, tca_s => Tca}}};
         Cands ->
-            Moved0 = fun(Dir0, Dv0) -> [{Id, predict(S, Dir0, Dv0, Step, Delay)} || {Id, S} <- Sats] end,
+            Moved0 = fun(Dir0, Dv0) -> [{Id, predict(S, Dir0, Dv0, Step, Delay, T0)} || {Id, S} <- Sats] end,
             OthersRV = [other_rv(O) || O <- Others],
             %% every neighbour's trajectory once (compared with each candidate's)
-            Traj = fun(RV) -> swarm_conjunction:trajectory(RV, 0.0, Grid * Step, Step) end,
+            Traj = fun(RV) -> swarm_conjunction:trajectory(RV, 0.0, Grid * Step, Step, T0) end,
             OthersTraj = [{O, Traj({Ro, Vo})} || {O, Ro, Vo} <- OthersRV],
             %% passes already below the target without any maneuver are not the
             %% maneuver's doing (the screening's business): only those it creates count
@@ -185,10 +190,10 @@ plan_keeping(#{sats := Sats, object := Obj, tca_s := Tca, target_m := Target, ho
                         %% one whose closest new approach is farthest (reported, not hidden)
                         Full = maps:from_list([{Id, St} || {Id, St} <- Others, is_map(St)]),
                         %% a neighbour joins only if its passes already made safe stay clear
-                        JoinKeep = [{KSat, KObj, swarm_conjunction:trajectory(KRv, 0.0, Grid * Step, Step), KT}
+                        JoinKeep = [{KSat, KObj, swarm_conjunction:trajectory(KRv, 0.0, Grid * Step, Step, T0), KT}
                                     || #{sat := KSat, object := KObj, rv := KRv, target_m := KT} <- maps:get(join_keep, Req, [])],
                         Keeps = fun(O, Dir0, Dv0) ->
-                                    P = predict(maps:get(O, Full), Dir0, Dv0, Step, Delay),
+                                    P = predict(maps:get(O, Full), Dir0, Dv0, Step, Delay, T0),
                                     lists:all(fun({KId, _, KT, KTgt}) -> KId =/= O orelse maps:get(miss_m, against(P, KT)) >= KTgt end,
                                               JoinKeep)
                                 end,
@@ -206,16 +211,16 @@ plan_keeping(#{sats := Sats, object := Obj, tca_s := Tca, target_m := Target, ho
             Moved = Moved0(Dir, Dv),
             %% the neighbours that join, moved the same way: are they clear of the cluster now?
             YieldStates = [{Id, St} || {Id, St} <- Others, is_map(St), lists:member(Id, Yield)],
-            MovedOthers = [{Id, Traj(swarm_conjunction:advance({R0, V0}, -D))}
-                           || {Id, St} <- YieldStates, {D, {R0, V0}} <- [predict(St, Dir, Dv, Step, Delay)]]
+            MovedOthers = [{Id, Traj(swarm_conjunction:advance({R0, V0}, T0 + D, -D))}
+                           || {Id, St} <- YieldStates, {D, {R0, V0}} <- [predict(St, Dir, Dv, Step, Delay, T0)]]
                           ++ [O || {Id, _} = O <- OthersTraj, not lists:member(Id, Yield)],
             Plan = #{direction => Dir, dv_mps => Dv, tca_s => Tca, target_m => Target, delay_s => Delay,
                    burns => [#{sat => Id, duration_s => burn_s(S, Dv)} || {Id, S} <- Sats],
                    propellant_kg => [#{sat => Id, kg => propellant(S, Dv)} || {Id, S} <- Sats],
                    predicted => [#{sat => Id, miss_before_m => B, miss_after_m => MissOf(S, Dir, Dv)}
                                  || {{Id, S}, {Id, B}} <- lists:zip(Sats, Before)],
-                   cluster_min_distance_before_m => cluster_min([{Id, 0.0, rv(S)} || {Id, S} <- Sats], H, Step),
-                   cluster_min_distance_after_m => cluster_min(Moved, H, Step),
+                   cluster_min_distance_before_m => cluster_min([{Id, 0.0, rv(S)} || {Id, S} <- Sats], H, Step, T0),
+                   cluster_min_distance_after_m => cluster_min(Moved, H, Step, T0),
                    new_conjunctions => new_conjunctions(Moved, MovedOthers, Target, Already),
                    yield => [#{sat => Id, duration_s => burn_s(St, Dv)} || {Id, St} <- YieldStates],
                    rejected => Rejected,
@@ -254,20 +259,37 @@ bisect(F, Target, Lo, Hi, K) ->
 %% physics), the burn starting Delay seconds from now (coasting until then).
 predict(S, Dir, Dv, Step) -> predict(S, Dir, Dv, Step, 0.0).
 
-predict(#{mass_kg := M, propellant_kg := P, thrust_n := T, isp_s := Isp} = S, Dir, Dv, _Step, Delay) ->
+predict(S, Dir, Dv, Step, Delay) -> predict(S, Dir, Dv, Step, Delay, untimed()).
+
+%% (T0: the state's simulation time; the burn is integrated at its own time, Delay later)
+predict(#{mass_kg := M, propellant_kg := P, thrust_n := T, isp_s := Isp} = S, Dir, Dv, _Step, Delay, T0) ->
     D0 = burn_s(S, Dv),
-    {R0, V0} = swarm_conjunction:advance({maps:get(pos_m, S), maps:get(vel_mps, S)}, Delay),
-    Res = swarm_physics:advance(#{sat_id => <<"plan">>, state_version => 0, from_ns => 0, to_ns => max(1, round(D0 * 1.0e9)),
+    {R0, V0} = swarm_conjunction:advance({maps:get(pos_m, S), maps:get(vel_mps, S)}, T0, Delay),
+    From = round((T0 + Delay) * 1.0e9),
+    Res = swarm_physics:advance(#{sat_id => <<"plan">>, state_version => 0, from_ns => From, to_ns => From + max(1, round(D0 * 1.0e9)),
                                   state => #{pos_m => R0, vel_mps => V0,
                                              mass_kg => M, propellant_kg => P},
-                                  burn => #{start_ns => 0, end_ns => max(1, round(D0 * 1.0e9)), thrust_n => T,
+                                  burn => #{start_ns => From, end_ns => From + max(1, round(D0 * 1.0e9)), thrust_n => T,
                                             isp_s => Isp, direction => Dir}}),
     #{state := #{pos_m := R1, vel_mps := V1}} = Res,
     {Delay + D0, {R1, V1}}.
 
 %% the satellite's least distance from the object after its burn
-miss_after(S, ObjTraj, Dir, Dv, Step, Delay) ->
-    maps:get(miss_m, against(predict(S, Dir, Dv, Step, Delay), ObjTraj)).
+miss_after(S, ObjTraj, Dir, Dv, Step, Delay, T0) ->
+    maps:get(miss_m, against(predict(S, Dir, Dv, Step, Delay, T0), ObjTraj)).
+
+%% the states' time, for the timed perturbation modes (refused without it)
+t0(Req) ->
+    case maps:find(t0_s, Req) of
+        {ok, T} -> float(T);
+        error -> untimed()
+    end.
+
+untimed() ->
+    case swarm_perturb:timed(swarm_perturb:enabled()) of
+        true -> error({plan_needs_time, swarm_perturb:enabled()});
+        false -> 0.0
+    end.
 
 %% the closest approach of a body at state RV, D seconds from now, to another body's
 %% trajectory (swarm_conjunction:trajectory/4 from now): the body carried (coasting) to
@@ -275,13 +297,14 @@ miss_after(S, ObjTraj, Dir, Dv, Step, Delay) ->
 %% sample. Back, not forward: carried to the next sample, a closest approach between D
 %% and it was missed. (A burn ends two steps before the closest approach, so none falls
 %% in the stretch carried back over.)
-against({D, RV}, {From, Hs, States}) ->
+against({D, RV}, {From, Hs, States, T0}) ->
     K = min(length(States) - 2, max(0, floor((D - From) / Hs + 1.0e-9))),
     Tk = From + K * Hs,
     Rest = lists:nthtail(K, States),
     %% (trajectory/4 takes its state as at time 0: the body is at Tk already)
-    {_, _, Own} = swarm_conjunction:trajectory(swarm_conjunction:advance(RV, Tk - D), 0.0, (length(Rest) - 1) * Hs, Hs),
-    swarm_conjunction:closest_traj({Tk, Hs, Own}, {Tk, Hs, Rest}).
+    {_, _, Own, _} = swarm_conjunction:trajectory(swarm_conjunction:advance(RV, T0 + D, Tk - D), 0.0,
+                                                  (length(Rest) - 1) * Hs, Hs, T0 + Tk),
+    swarm_conjunction:closest_traj({Tk, Hs, Own, T0}, {Tk, Hs, Rest, T0}).
 
 whole(_, _, _, _, _, 0) -> error;
 whole(MissAfter, Dir, Dv, Target, MaxDv, K) ->
@@ -303,12 +326,12 @@ rv(#{pos_m := R, vel_mps := V}) -> {R, V}.
 %% each satellite's trajectory once, from the last burn's end on, the pairs compared
 %% sample by sample (advanced from its start to every sample, as at first, a plan took
 %% minutes with the perturbations on)
-cluster_min(Moved, H, Step) ->
-    T0 = lists:max([D || {_, {D, _}} <- Moved] ++ [D || {_, D, _} <- Moved]),
+cluster_min(Moved, H, Step, T0) ->
+    Tl = lists:max([D || {_, {D, _}} <- Moved] ++ [D || {_, D, _} <- Moved]),
     States = [case X of {Id, {D, RV}} -> {Id, D, RV}; {Id, D, RV} -> {Id, D, RV} end || X <- Moved],
-    N = max(1, floor((H - T0) / Step)),
-    Trajs = [{Id, [R || {R, _} <- element(3, swarm_conjunction:trajectory(swarm_conjunction:advance(RV, T0 - D),
-                                                                            0.0, N * Step, Step))]}
+    N = max(1, floor((H - Tl) / Step)),
+    Trajs = [{Id, [R || {R, _} <- element(3, swarm_conjunction:trajectory(swarm_conjunction:advance(RV, T0 + D, Tl - D),
+                                                                            0.0, N * Step, Step, T0 + Tl))]}
              || {Id, D, RV} <- States],
     lists:min([infinity | [swarm_orbit:norm(swarm_orbit:sub(A, B))
                            || {IA, Ta} <- Trajs, {IB, Tb} <- Trajs, IA < IB, {A, B} <- lists:zip(Ta, Tb)]]).

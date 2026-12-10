@@ -20,9 +20,24 @@
 %%            propagated at all. The rest are screened in parallel.
 %% screen_many/5  screen/5 for several objects, each satellite's trajectory computed
 %%            once for all of them (trajectory/4, compared by closest_traj/2).
+%%
+%% With the perturbation modes that depend on the time (swarm_perturb:timed/1, the
+%% geopotential: the Earth turns under the orbit), a prediction needs the common epoch's
+%% simulation time T0 (seconds since the run's start): closest/6, screen/6,
+%% screen_many/6, trajectory/5, advance/3, distance_at/4. Their forms without T0 refuse
+%% those modes (a prediction with the Earth at the wrong angle would differ from the
+%% satellites' own motion). A trajectory made with T0 carries it, {From, H, States, T0}.
 -module(swarm_conjunction).
 
--export([closest/5, screen/5, screen_many/5, radial_band/2, distance_at/3, advance/2, trajectory/4, closest_traj/2]).
+-export([closest/5, closest/6, screen/5, screen/6, screen_many/5, screen_many/6, radial_band/2,
+         distance_at/3, distance_at/4, advance/2, advance/3, trajectory/4, trajectory/5, closest_traj/2]).
+
+%% T0 for a prediction made without one: refused when the run's force depends on the time
+untimed() ->
+    case swarm_perturb:timed(swarm_perturb:enabled()) of
+        true -> error({prediction_needs_time, swarm_perturb:enabled()});
+        false -> 0.0
+    end.
 
 -define(REFINE_M, 1.0e6).        %% local minima below 1,000 km are refined
 -define(GOLDEN_ITER, 60).
@@ -33,25 +48,31 @@
 %% motion predicted the passes of a J2 run with the Earth's flattening left out). The
 %% samples are taken walking forward, each from the one before; a minimum is refined
 %% from the sample before it.
-closest({_, _} = A, {_, _} = B, From, To, Step) when To > From, Step > 0 ->
-    closest_traj(trajectory(A, From, To, Step), trajectory(B, From, To, Step)).
+closest(A, B, From, To, Step) -> closest(A, B, From, To, Step, untimed()).
 
-%% a body's states at every sample of [From, To]: {From, H, [State]}
-trajectory(S, From, To, Step) ->
+closest({_, _} = A, {_, _} = B, From, To, Step, T0) when To > From, Step > 0 ->
+    closest_traj(trajectory(A, From, To, Step, T0), trajectory(B, From, To, Step, T0)).
+
+%% a body's states at every sample of [From, To]: {From, H, [State], T0}
+trajectory(S, From, To, Step) -> trajectory(S, From, To, Step, untimed()).
+
+trajectory(S, From, To, Step, T0) ->
     N = max(1, ceil((To - From) / Step)),
     H = (To - From) / N,
-    S0 = advance(S, From),
-    {_, Acc} = lists:foldl(fun(_, {Sx, L}) -> S1 = advance(Sx, H), {S1, [S1 | L]} end, {S0, [S0]}, lists:seq(1, N)),
-    {From, H, lists:reverse(Acc)}.
+    S0 = advance(S, T0, From),
+    {_, _, Acc} = lists:foldl(fun(_, {Sx, Tx, L}) -> S1 = advance(Sx, T0 + Tx, H), {S1, Tx + H, [S1 | L]} end,
+                              {S0, From, [S0]}, lists:seq(1, N)),
+    {From, H, lists:reverse(Acc), T0}.
 
 %% the closest approach of two bodies from their trajectories (the same samples)
-closest_traj({From, H, La}, {From, H, Lb}) ->
+closest_traj({From, H, La}, {From, H, Lb}) -> closest_traj({From, H, La, untimed()}, {From, H, Lb, untimed()});
+closest_traj({From, H, La, T0}, {From, H, Lb, _}) ->
     {Sa, Sb} = {list_to_tuple(La), list_to_tuple(Lb)},
     N = tuple_size(Sa),
     To = From + H * (N - 1),
     Samples = [{From + H * (I - 1), swarm_orbit:norm(swarm_orbit:sub(element(1, element(I, Sa)), element(1, element(I, Sb))))}
                || I <- lists:seq(1, N)],
-    At = {From, H, Sa, Sb},
+    At = {From, H, Sa, Sb, T0},
     Minima = local_minima(Samples),
     Refined = [refine(At, T, H, From, To) || {T, D} <- Minima, D < ?REFINE_M],
     {Tca, Miss} = lists:foldl(fun({T, D}, {_, BD}) when D < BD -> {T, D}; (_, Acc) -> Acc end,
@@ -59,42 +80,52 @@ closest_traj({From, H, La}, {From, H, Lb}) ->
     #{tca_s => Tca, miss_m => Miss, rel_speed_mps => rel_speed_from(At, Tca, H, From)}.
 
 %% a body's state Dt seconds on, with the run's perturbations (swarm_perturb), as the
-%% satellites move; with none, the exact two-body motion as before
-advance({R, V}, Dt) when Dt == 0 -> {R, V};
-advance({R, V}, Dt) ->
+%% satellites move; with none, the exact two-body motion as before. advance/3: from
+%% simulation time T (seconds since the run's start).
+advance(S, Dt) -> advance(S, untimed(), Dt).
+
+advance({R, V}, _T, Dt) when Dt == 0 -> {R, V};
+advance({R, V}, T, Dt) ->
     {ok, R1, V1, _} = swarm_orbit:propagate(R, V, Dt),
-    swarm_perturb:perturb(swarm_perturb:enabled(), null, {R, V}, {R1, V1}, Dt).
+    swarm_perturb:perturb(swarm_perturb:enabled(), null, {R, V}, {R1, V1}, Dt, T).
 
 %% the least distance within one sample on each side of T, from the sample before
 refine(At, T, H, From, To) ->
     Lo = max(From, T - H), Hi = min(To, T + H),
     {Base, {Sa, Sb}} = base(At, Lo, H, From),
-    D = fun(X) -> swarm_orbit:norm(swarm_orbit:sub(element(1, advance(Sa, X - Base)), element(1, advance(Sb, X - Base)))) end,
+    T0 = element(5, At),
+    D = fun(X) -> swarm_orbit:norm(swarm_orbit:sub(element(1, advance(Sa, T0 + Base, X - Base)),
+                                                   element(1, advance(Sb, T0 + Base, X - Base)))) end,
     golden(D, Lo, Hi, ?GOLDEN_ITER).
 
 %% the sample at or before X: {its time, {A's state, B's state}}
-base({From, H, Sa, Sb}, X, _, _) ->
+base({From, H, Sa, Sb, _}, X, _, _) ->
     K = min(tuple_size(Sa) - 1, max(0, floor((X - From) / H + 1.0e-9))),
     {From + H * K, {element(K + 1, Sa), element(K + 1, Sb)}}.
 
 rel_speed_from(At, T, H, From) ->
     {Base, {Sa, Sb}} = base(At, T, H, From),
-    {_, Va} = advance(Sa, T - Base), {_, Vb} = advance(Sb, T - Base),
+    T0 = element(5, At),
+    {_, Va} = advance(Sa, T0 + Base, T - Base), {_, Vb} = advance(Sb, T0 + Base, T - Base),
     swarm_orbit:norm(swarm_orbit:sub(Va, Vb)).
 
 %% [#{sat, tca_s, miss_m, rel_speed_mps}] below Threshold, closest first, and how
 %% many satellites the radial filter left out: {Hits, #{screened, filtered_out}}.
-screen(Sats, Obj, Horizon, Threshold, Step) ->
-    hd(screen_many(Sats, [Obj], Horizon, Threshold, Step)).
+screen(Sats, Obj, Horizon, Threshold, Step) -> screen(Sats, Obj, Horizon, Threshold, Step, untimed()).
+
+screen(Sats, Obj, Horizon, Threshold, Step, T0) ->
+    hd(screen_many(Sats, [Obj], Horizon, Threshold, Step, T0)).
 
 %% screen/5 for several objects at once: [{Hits, Stats}], one per object, in order. Every
 %% satellite's trajectory is computed once and compared with every object whose radial
 %% band it meets (with the run's perturbations a trajectory costs some ten times the
 %% two-body one, and computed again for each object the screening fell behind the clock).
 %% Each process computes, compares and drops its satellites' trajectories in turn.
-screen_many(Sats, Objs, Horizon, Threshold, Step) ->
+screen_many(Sats, Objs, Horizon, Threshold, Step) -> screen_many(Sats, Objs, Horizon, Threshold, Step, untimed()).
+
+screen_many(Sats, Objs, Horizon, Threshold, Step, T0) ->
     Bands = [radial_band(element(1, O), element(2, O)) || O <- Objs],
-    Trajs = [trajectory(O, 0.0, Horizon, Step) || O <- Objs],
+    Trajs = [trajectory(O, 0.0, Horizon, Step, T0) || O <- Objs],
     Indexed = lists:zip(lists:seq(1, length(Objs)), lists:zip(Bands, Trajs)),
     Near = fun(R, V) ->
                {Lo, Hi} = radial_band(R, V),
@@ -109,7 +140,7 @@ screen_many(Sats, Objs, Horizon, Threshold, Step) ->
                                    [case Near(R, V) of
                                         [] -> [];
                                         Ks ->
-                                            Tr = trajectory({R, V}, 0.0, Horizon, Step),
+                                            Tr = trajectory({R, V}, 0.0, Horizon, Step, T0),
                                             [{near, K} || {K, _} <- Ks] ++
                                             [{hit, K, Hit#{sat => Id}} || {K, To} <- Ks,
                                                                           #{miss_m := M} = Hit <- [closest_traj(Tr, To)],
@@ -140,8 +171,10 @@ radial_band(R, V) ->
         false -> {Hm * Hm / (2 * Mu), infinity}      %% not bound: any radius beyond perigee
     end.
 
-distance_at(A, B, T) ->
-    swarm_orbit:norm(swarm_orbit:sub(element(1, advance(A, T)), element(1, advance(B, T)))).
+distance_at(A, B, T) -> distance_at(A, B, T, untimed()).
+
+distance_at(A, B, T, T0) ->
+    swarm_orbit:norm(swarm_orbit:sub(element(1, advance(A, T0, T)), element(1, advance(B, T0, T)))).
 
 local_minima([_] = L) -> L;
 local_minima([{_, D0} = F, {_, D1} | _] = L) ->

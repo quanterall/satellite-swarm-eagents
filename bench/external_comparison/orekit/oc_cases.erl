@@ -33,12 +33,13 @@ main(["fidelity", Dir]) ->
     ok = file:write_file(filename:join(Dir, "fidelity_cases.txt"),
                          [io_lib:format("~s ~.9f ~.9f ~.9f ~.12f ~.12f ~.12f ~.1f~n", [Id, X, Y, Z, U, V, W, ?DAY])
                           || {Id, {{X, Y, Z}, {U, V, W}}} <- Cases]),
-    %% the zonal modes about the pole of the fidelity epoch (2025-06-01)
+    %% the zonal modes about the pole of the fidelity epoch (2025-06-01), and the geopotential
+    %% modes' Earth orientation from it
     swarm_perturb:set_epoch(float(calendar:datetime_to_gregorian_seconds({{2025, 6, 1}, {0, 0, 0}})
                                   - calendar:datetime_to_gregorian_seconds({{2000, 1, 1}, {12, 0, 0}}))),
     ok = file:write_file(filename:join(Dir, "engine_fidelity.txt"),
                          [[Id, " ", atom_to_list(M), " ", tl(state_line("", engine(M, S)))]
-                          || {Id, S} <- Cases, M <- [j2, j2_drag, zonal, zonal_drag]]);
+                          || {Id, S} <- Cases, M <- [j2, j2_drag, zonal, zonal_drag, geopotential, geopotential_drag]]);
 main([Dir]) ->
     Orbits = [{Alt, Inc, swarm_orbit:circular(Alt * 1000.0, Inc, 0.3, 0.0)}
               || Alt <- [400, 600, 1200], Inc <- [0.0, 0.9, math:pi() / 2, 2.6]],
@@ -77,9 +78,10 @@ engine({j2_burn, T}, {R, V}) ->
     {maps:get(pos_m, St), maps:get(vel_mps, St)};
 engine(M, S) ->
     Mode = case M of two_body -> none; Other -> Other end,
-    lists:foldl(fun(_, {R0, V0}) ->
+    %% each step with its start's time from the epoch (the geopotential modes' Earth turns under it)
+    lists:foldl(fun(K, {R0, V0}) ->
                     {ok, R1, V1, _} = swarm_orbit:propagate(R0, V0, 30.0),
-                    swarm_perturb:perturb(Mode, null, {R0, V0}, {R1, V1}, 30.0)
+                    swarm_perturb:perturb(Mode, null, {R0, V0}, {R1, V1}, 30.0, (K - 1) * 30.0)
                 end, S, lists:seq(1, round(?DAY / 30))).
 
 case_line(Id, {j2_burn, T}, {{X, Y, Z}, {U, V, W}}, burn) ->

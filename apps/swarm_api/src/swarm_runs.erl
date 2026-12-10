@@ -60,10 +60,14 @@ scenarios() ->
                            description => <<"what the managers know of the satellites' states: exact, or with "
                                             "navigation errors (synthetic; dgnss relative 0.1 m and 0.1 mm/s, gnss "
                                             "relative 1 m and 1 mm/s); the report measures the true states">>},
-           perturbations => #{default => <<"none">>, values => [<<"none">>, <<"j2">>, <<"j2_drag">>, <<"zonal">>, <<"zonal_drag">>],
+           perturbations => #{default => <<"none">>, values => [<<"none">>, <<"j2">>, <<"j2_drag">>, <<"zonal">>, <<"zonal_drag">>,
+                                                                 <<"geopotential">>, <<"geopotential_drag">>],
                               description => <<"beyond two-body motion: j2, the Earth's flattening (the full J2 force, about "
                                                "the J2000 axis); zonal, J2, J3 and J4 about the Earth's pole of the run's "
-                                               "epoch (closer to reality: fidelity-orekit.md); _drag adds atmospheric drag "
+                                               "epoch (closer to reality: fidelity-orekit.md); geopotential, the Earth's "
+                                               "gravity field to degree and order 8 (EIGEN-6S) with the Earth's rotation, "
+                                               "from PQCF (closest to reality: about 2 m a day from Orekit's same field); "
+                                               "_drag adds atmospheric drag "
                                                "(exponential atmosphere; each satellite's ballistic coefficient within "
                                                "+-10%)">>},
            layout => #{default => <<"default">>, values => [<<"default">>, <<"starlink-2026-12-08">>],
@@ -276,7 +280,10 @@ parts(Run, #{series := Se}) ->
       formations => catch_list(fun() -> swarm_formations:list() end),
       conjunctions => #{events => catch_list(fun() -> swarm_conj:events(0) end),
                         passes => catch_list(fun() -> swarm_conj:passes() end),
-                        objects => catch_list(fun() -> swarm_conj:objects() end)}}.
+                        objects => catch_list(fun() -> swarm_conj:objects() end),
+                        %% object_layout train: its least distances and its last sample (relative
+                        %% positions), so a stored run's close-up still has them
+                        train => case catch swarm_conj:train() of #{} = T -> T; _ -> null end}}.
 
 handle_info({provisioned, Id, Result}, #{run := #{run_id := Id} = Run} = S) ->
     case Result of

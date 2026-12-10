@@ -169,7 +169,7 @@ place(K, #{shape := Shape, members := M} = Cfg, T0) ->
     Nm = swarm_perturb:u_rate(swarm_perturb:enabled(), {Rc, Vc}),
     Chief = <<Id/binary, "-chief">>,
     Mode = swarm_perturb:enabled(),
-    Ms = [bias(Mode, {Rc, Vc}, Nm, T#{sat => iolist_to_binary(io_lib:format("~s-m~2..0B", [Id, I]))})
+    Ms = [bias(Mode, {Rc, Vc}, Nm, T#{sat => iolist_to_binary(io_lib:format("~s-m~2..0B", [Id, I]))}, T0 / ?S)
           || {I, T} <- lists:enumerate(targets(Shape, M))],
     %% with eagent owners: the formation's own instance, and each satellite's owner
     %% (before the satellite starts: its readings go to its owner from the first step)
@@ -210,12 +210,13 @@ initial(Chief, Nm, T) ->
 %% (with J2 from its slightly different inclination), measured by flying both for two
 %% orbits uncontrolled, and the offset of its mean orbit that cancels it:
 %% -3/2 n x_c = -drift. Two-body: none.
-bias(none, _, _, T) -> T;
-bias(Mode, Chief, Nm, T) ->
+bias(none, _, _, T, _) -> T;
+bias(Mode, Chief, Nm, T, Ts) ->
     Step = 60.0, Steps = round(2 * 2 * math:pi() / Nm / Step),
-    Fly = fun(S0) -> lists:foldl(fun(_, {R, V}) ->
+    %% (flown from the formation's start, Ts: the timed modes' Earth turns under it)
+    Fly = fun(S0) -> lists:foldl(fun(K, {R, V}) ->
                                      {ok, R1, V1, _} = swarm_orbit:propagate(R, V, Step),
-                                     swarm_perturb:perturb(Mode, maps:get(sat, T), {R, V}, {R1, V1}, Step)
+                                     swarm_perturb:perturb(Mode, maps:get(sat, T), {R, V}, {R1, V1}, Step, Ts + (K - 1) * Step)
                                  end, S0, lists:seq(1, Steps)) end,
     Yc = fun(C, D) -> element(2, swarm_relative:centres(Nm, swarm_relative:to_curv(C, D))) end,
     D0 = initial(Chief, Nm, T),
@@ -441,7 +442,7 @@ sample(Now, #{formations := Fs, t0 := T0, stats := St} = S) ->
                               || {#{sat := Sat} = M, {_, St0}} <- lists:zip(Ms, States)]),
         %% the least separation since the last sample, not only now: each pair's closest
         %% approach over the interval, from their states now (coasting back)
-        All = [trajectory(X) || X <- [ChS | [X || {_, X} <- States]] ++ [state(L, Now) || L <- maps:get(lost, F, [])]],
+        All = [trajectory(X, Now) || X <- [ChS | [X || {_, X} <- States]] ++ [state(L, Now) || L <- maps:get(lost, F, [])]],
         Sep = lists:min([interval_min(A, B) || {I, A} <- lists:enumerate(All), {J, B} <- lists:enumerate(All), I < J]),
         Off = maps:fold(fun(Sat, E, O) ->
                             case {E > ?OFF_M, maps:is_key(Sat, O)} of
@@ -470,7 +471,7 @@ sample(Now, #{formations := Fs, t0 := T0, stats := St} = S) ->
 %% states now (coasting back): every 60 s, and refined exactly only when it comes
 %% within 300 m (the rest cannot matter for a 100 m limit)
 interval_min(A, B) ->
-    {_, _, Sa} = A, {_, _, Sb} = B,
+    {_, _, Sa, _} = A, {_, _, Sb, _} = B,
     case lists:min([swarm_orbit:norm(swarm_orbit:sub(Ra, Rb)) || {{Ra, _}, {Rb, _}} <- lists:zip(Sa, Sb)]) of
         D when D < 300.0 -> min(D, maps:get(miss_m, swarm_conjunction:closest_traj(A, B)));
         D -> D
@@ -479,9 +480,11 @@ interval_min(A, B) ->
 %% a satellite's states every 60 s over the last ?SAMPLE_S seconds, from its state now
 %% (each computed once per sample and shared by its pairs: with the perturbations on,
 %% propagated afresh for every pair and minute, a sample of 100 formations took 4 s)
-trajectory(X) ->
-    {_, H, L} = swarm_conjunction:trajectory(swarm_conjunction:advance(X, -float(?SAMPLE_S)), 0.0, float(?SAMPLE_S), 60.0),
-    {-float(?SAMPLE_S), H, L}.
+trajectory(X, Now) ->
+    T = Now / ?S,
+    {_, H, L, _} = swarm_conjunction:trajectory(swarm_conjunction:advance(X, T, -float(?SAMPLE_S)), 0.0, float(?SAMPLE_S), 60.0,
+                                                T - ?SAMPLE_S),
+    {-float(?SAMPLE_S), H, L, T}.
 
 %% A formation's own separation check before its members' burns are commanded (the
 %% satellites' Safety Validator does not know the formation). From the members'
@@ -586,7 +589,8 @@ estimate(Nav, Nm, F, Sat, Tf, Rel) ->
     Imp = maps:get(Sat, maps:get(imp, F, #{}), []),
     #{rel_m := Sig} = swarm_nav:sigma(Nav),
     %% with the simulation's own physics (J2, drag at the nominal coefficient)
-    case swarm_navfilter:fit_physics_cov(swarm_perturb:enabled(), Nm, Obs, Imp, Tf) of
+    %% (the fit's times from the formation's start: its simulation time is the fit's base)
+    case swarm_navfilter:fit_physics_cov(swarm_perturb:enabled(), Nm, Obs, Imp, Tf, maps:get(t0, F) / ?S) of
         {ok, Est, Res, Cov} when Res < 3 * Sig + 1.0 -> count(nav_fit_used), put(nav_last_cov, Cov), Est;
         {ok, _, Res, _} -> count(nav_fit_rejected), put(nav_res_max, max(Res, case get(nav_res_max) of undefined -> 0.0; X -> X end)), Rel;
         _ -> count(nav_fit_short), Rel
@@ -799,15 +803,21 @@ slot(Now, #{id := Fid, slot0 := {R, V}, t0 := T0}) ->
                    {T, St} when T >= T0 -> {T, St};
                    _ -> {T0, {R, V}}
                end,
-    S1 = coast(Sl, (Now - Tl) / ?S),
+    S1 = coast(Sl, Tl / ?S, (Now - Tl) / ?S),
     put({slot, Fid}, {Now, S1}),
     S1.
 
-coast({R, V}, Dt) ->
+%% (from simulation time T, seconds)
+coast({R, V}, T, Dt) ->
     {ok, R1, V1, _} = swarm_orbit:propagate(R, V, Dt),
     %% the slot follows the gravity alone (no drag)
-    Mode = case swarm_perturb:enabled() of none -> none; M when M =:= zonal; M =:= zonal_drag -> zonal; _ -> j2 end,
-    swarm_perturb:perturb(Mode, null, {R, V}, {R1, V1}, Dt).
+    Mode = case swarm_perturb:enabled() of
+               none -> none;
+               M when M =:= zonal; M =:= zonal_drag -> zonal;
+               M when M =:= geopotential; M =:= geopotential_drag -> geopotential;
+               _ -> j2
+           end,
+    swarm_perturb:perturb(Mode, null, {R, V}, {R1, V1}, Dt, T).
 
 %% the reference's along-track distance from its slot (+ ahead)
 slot_offset(Now, #{n := Nm} = F, ChS) ->
@@ -887,7 +897,7 @@ state(Id, Now) ->
     {ok, R1, V1, _} = swarm_orbit:propagate(R, V, Dt),
     %% with the run's perturbations: under J2 a satellite runs ~5.6 m/s ahead of its
     %% two-body motion, so satellites read a step apart seemed tens of metres off
-    swarm_perturb:perturb(swarm_perturb:enabled(), Id, {R, V}, {R1, V1}, Dt).
+    swarm_perturb:perturb(swarm_perturb:enabled(), Id, {R, V}, {R1, V1}, Dt, T / ?S).
 prop(Id) -> case ese:whereis(Id) of undefined -> 0.0; P -> maps:get(propellant_kg, sat_owner:physics_state(P)) end.
 burning(Id) -> maps:get(active_burn, sat_owner:physics_state(ese:whereis(Id))) =/= undefined.
 

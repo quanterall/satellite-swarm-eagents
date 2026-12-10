@@ -1,6 +1,6 @@
 # satellite-swarm-eagents: technical report
 
-Version 0.9.0, 9 December 2026. Quanterall. Apache-2.0.
+Version 0.10.0, 10 December 2026. Quanterall. Apache-2.0.
 
 Every figure here comes from a run archived with its configuration, raw report and console log
 ([results/history](results/history/HISTORY.md)), or from a test in the repository. The detailed write-ups are in
@@ -54,9 +54,19 @@ measured before the split, with the same code in one repository; the tests and t
 - **The hierarchy** (`ese_mgr`): constellation, shell, plane and cluster managers; goals go down with a fan-out
   limit and aggregates come up, so no process talks to every satellite. A restarted manager takes the next epoch, and
   its satellites refuse the old one.
-- **The physics** (`swarm_orbit`, `swarm_perturb`, `swarm_physics`, `swarm_power`): pure, versioned calculations the
-  owner checks before committing: exact Kepler motion, the full J2 force and exponential-atmosphere drag (fourth-order
-  splitting, 30 s substeps), burns by RK4, power and thermal.
+- **The physics** (`swarm_orbit`, `swarm_perturb`, `swarm_geopotential`, `swarm_physics`, `swarm_power`): pure,
+  versioned calculations the owner checks before committing:
+  - exact Kepler motion;
+  - the full J2 force, J2–J4 about the pole of date, and the gravity field to degree and order 8 in the Earth-fixed
+    frame;
+  - exponential-atmosphere drag (fourth-order splitting, 30 s substeps);
+  - burns by RK4, power and thermal.
+
+  Since 10 December 2026 their math is PQCF's, implemented and certified with Lean 4 there at this project's request:
+  the vectors, Kepler's motion, the zonal terms, the integrators, the gravity field, the Earth's orientation, time
+  scales. The engine keeps its constants and the wiring. Before each swap PQCF's functions were checked against the
+  engine's own at reference points, to 1e-13; the rest of the inventory follows
+  ([requests/PQCF-math-inventory.md](requests/PQCF-math-inventory.md)).
 - **The clock** (`ese_clock`): integer-nanosecond simulation time, a barrier per partition, ordered events,
   checkpoints, and step hooks for managers that must act at exact times (section 4.8).
 - **The Safety Validator** (eSE's `ese_safety`, with a satellite's rules `sat_rules`): every burn passes it.
@@ -245,7 +255,7 @@ price: a collision run slows while it plans (about 280x instead of 600x)
 - Coordinated escapes for satellites threatened at once a few kilometres apart (section 4.4).
 - A covariance from orbit determination; the satellites' own covariance; a validation of the probabilities against
   an independent reference or a Monte Carlo.
-- Gravity harmonics beyond J2, a time-varying atmosphere, the atmosphere's rotation.
+- The gravity field beyond degree 8, a time-varying atmosphere, the atmosphere's rotation.
 
 ## 6. Mistakes, and how they were found
 

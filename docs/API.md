@@ -181,7 +181,12 @@ place satellites (shell `N`) on each threatened satellite's own orbit, to test i
 orbit 3.5 and 7 km ahead and behind, each managed alone and threatened by its own object (`objects` of them, passes two
 minutes apart); `/conjunctions` then has `train`. It gives `min_m`, and for each pair its least distance so far,
 `at_sim_ns` (when) and `phase` (for both satellites: each of its conjunctions' status then, `{return,running}` or
-`{return,done}` while returning, and `burning`).
+`{return,done}` while returning, and `burning`). And at each sample, as `/formations` gives its members:
+`reference` (the middle, threatened satellite), `sample_ns`, and `relative`: `satellites` and `objects`, each id's
+position `[x, y, z]` relative to the reference in its curvilinear frame (`x` radial, `y` along-track, `z`
+cross-track, metres). The reference is `[0, 0, 0]`; the objects are where the engine believes them (their
+catalogued orbits). A stored run keeps its train as at the stop, the last sample included, so a close-up works after the
+stop too (runs stored before 10 December 2026 have none).
 
 `neighbour_join` (`agree` | `refuse`, default `agree`): what the manager of a satellite in the way answers when asked
 to join. On a refusal the cluster plans again without it and may have to accept a close approach to it, the farthest

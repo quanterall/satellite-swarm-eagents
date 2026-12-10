@@ -42,7 +42,7 @@ model() ->
         none -> #{model => ?MODEL, model_version => ?VERSION, frame => frame(), g0 => ?G0, perturbations => none};
         %% 4: the full J2 force (3: J2's secular rates only); 5: J2-J4 about the pole of date
         P -> #{model => <<"two-body+", (perturbation_name(P))/binary, "+rk4-thrust+power-thermal">>,
-               model_version => case P of zonal -> 5; zonal_drag -> 5; _ -> 4 end,
+               model_version => case P of zonal -> 5; zonal_drag -> 5; geopotential -> 6; geopotential_drag -> 6; _ -> 4 end,
                frame => frame(), g0 => ?G0, perturbations => P}
     end.
 
@@ -57,7 +57,9 @@ frame() ->
 perturbation_name(j2) -> <<"J2">>;
 perturbation_name(j2_drag) -> <<"J2+drag">>;
 perturbation_name(zonal) -> <<"J2-J4 (pole of date)">>;
-perturbation_name(zonal_drag) -> <<"J2-J4 (pole of date)+drag">>.
+perturbation_name(zonal_drag) -> <<"J2-J4 (pole of date)+drag">>;
+perturbation_name(geopotential) -> <<"EIGEN-6S 8x8 (Earth-fixed, PQCF)">>;
+perturbation_name(geopotential_drag) -> <<"EIGEN-6S 8x8 (Earth-fixed, PQCF)+drag">>.
 
 advance(#{sat_id := Id, state_version := Ver, from_ns := From, to_ns := To, state := St} = Req)
   when is_integer(From), is_integer(To), To >= From ->
@@ -141,14 +143,14 @@ coast(From, To, #{pos_m := R, vel_mps := V} = St, D) ->
     case swarm_orbit:propagate(R, V, Dt) of
         {ok, R1a, V1a, It} ->
             {Mode, Id} = case get(swarm_perturb_ctx) of undefined -> {none, null}; C -> C end,
-            {R1, V1} = swarm_perturb:perturb(Mode, Id, {R, V}, {R1a, V1a}, Dt),
+            {R1, V1} = swarm_perturb:perturb(Mode, Id, {R, V}, {R1a, V1a}, Dt, From / ?NS),
             {St#{pos_m := R1, vel_mps := V1}, D#{kepler_iterations := maps:get(kepler_iterations, D) + It}};
         {error, Why} -> throw({failed, Why})
     end.
 
 burn(From, To, _B, St, D) when To =< From -> {St, D};
 burn(From, To, #{thrust_n := T, isp_s := Isp, direction := Dir} = B, St, D) ->
-    Mdot = T / (Isp * ?G0),
+    Mdot = pq_rocket:mass_flow(T, Isp),
     Dt = min(?BURN_STEP_S, (To - From) / ?NS),
     #{propellant_kg := P} = St,
     case P =< 0.0 of
@@ -156,7 +158,7 @@ burn(From, To, #{thrust_n := T, isp_s := Isp, direction := Dir} = B, St, D) ->
             coast(From, To, St, D#{why := propellant_exhausted});
         false ->
             H = min(Dt, P / Mdot),                       %% the last step uses what is left
-            St1 = perturbed(St, rk4(St, H, T, Mdot, Dir), H),
+            St1 = perturbed(St, rk4(St, H, T, Mdot, Dir), H, From),
             Next = From + round(H * ?NS),
             D1 = D#{rk4_steps := maps:get(rk4_steps, D) + 1, burn_s := maps:get(burn_s, D) + H},
             case H < Dt of
@@ -168,21 +170,20 @@ burn(From, To, #{thrust_n := T, isp_s := Isp, direction := Dir} = B, St, D) ->
 %% A burn step perturbed as a coasting one is (swarm_perturb): without it a satellite
 %% would skip J2's advance along its orbit while it burns, some 8 km in a burn of 24
 %% minutes at 600 km.
-perturbed(#{pos_m := R0, vel_mps := V0}, #{pos_m := R1, vel_mps := V1} = St1, H) ->
+perturbed(#{pos_m := R0, vel_mps := V0}, #{pos_m := R1, vel_mps := V1} = St1, H, From) ->
     {Mode, Id} = case get(swarm_perturb_ctx) of undefined -> {none, null}; C -> C end,
-    {R2, V2} = swarm_perturb:perturb(Mode, Id, {R0, V0}, {R1, V1}, H),
+    {R2, V2} = swarm_perturb:perturb(Mode, Id, {R0, V0}, {R1, V1}, H, From / ?NS),
     St1#{pos_m := R2, vel_mps := V2}.
 
 %% One RK4 step of y = (r, v, m) under gravity and thrust along Dir.
-rk4(#{pos_m := R, vel_mps := V, mass_kg := M, propellant_kg := P} = St, H, T, Mdot, Dir) ->
-    F = fun({Ri, Vi, Mi}) -> {Vi, accel(Ri, Vi, Mi, T, Dir), -Mdot} end,
-    Y = {R, V, M},
-    K1 = F(Y),
-    K2 = F(step(Y, K1, H / 2)),
-    K3 = F(step(Y, K2, H / 2)),
-    K4 = F(step(Y, K3, H)),
-    {R1, V1, M1} = combine(Y, K1, K2, K3, K4, H),
-    St#{pos_m := R1, vel_mps := V1, mass_kg := M1, propellant_kg := P - (M - M1)}.
+rk4(#{pos_m := {X, Y, Z}, vel_mps := {Vx, Vy, Vz}, mass_kg := M, propellant_kg := P} = St, H, T, Mdot, Dir) ->
+    %% PQCF's RK4 (pq_integrators) on [x, y, z, vx, vy, vz, m]
+    F = fun(_, [Xi, Yi, Zi, Vxi, Vyi, Vzi, Mi]) ->
+            {Ax, Ay, Az} = accel({Xi, Yi, Zi}, {Vxi, Vyi, Vzi}, Mi, T, Dir),
+            [Vxi, Vyi, Vzi, Ax, Ay, Az, -Mdot]
+        end,
+    [X1, Y1, Z1, Vx1, Vy1, Vz1, M1] = pq_integrators:rk4(F, 0.0, [X, Y, Z, Vx, Vy, Vz, M], H),
+    St#{pos_m := {X1, Y1, Z1}, vel_mps := {Vx1, Vy1, Vz1}, mass_kg := M1, propellant_kg := P - (M - M1)}.
 
 accel(R, V, M, T, Dir) ->
     G = swarm_orbit:scale(-swarm_orbit:mu() / math:pow(swarm_orbit:norm(R), 3), R),
@@ -195,12 +196,3 @@ direction(radial_in, R, _V) -> swarm_orbit:scale(-1.0, swarm_orbit:unit(R));
 direction(normal, R, V) -> swarm_orbit:unit(swarm_orbit:cross(R, V));
 direction(antinormal, R, V) -> swarm_orbit:scale(-1.0, swarm_orbit:unit(swarm_orbit:cross(R, V)));
 direction(Other, _, _) -> throw({failed, {unknown_direction, Other}}).
-
-step({R, V, M}, {DR, DV, DM}, H) ->
-    {swarm_orbit:add(R, swarm_orbit:scale(H, DR)), swarm_orbit:add(V, swarm_orbit:scale(H, DV)), M + H * DM}.
-
-combine({R, V, M}, {R1, V1, M1}, {R2, V2, M2}, {R3, V3, M3}, {R4, V4, M4}, H) ->
-    W = fun(A, B, C, D) -> swarm_orbit:scale(H / 6, swarm_orbit:add(swarm_orbit:add(A, swarm_orbit:scale(2.0, B)),
-                                                                     swarm_orbit:add(swarm_orbit:scale(2.0, C), D))) end,
-    {swarm_orbit:add(R, W(R1, R2, R3, R4)), swarm_orbit:add(V, W(V1, V2, V3, V4)),
-     M + H / 6 * (M1 + 2 * M2 + 2 * M3 + M4)}.

@@ -86,9 +86,10 @@ summary() ->
 train() ->
     case snap(train, #{}) of
         M when map_size(M) =:= 0 -> null;
-        M -> #{min_m => round(lists:min([D || {D, _, _} <- maps:values(M)])),
-               pairs => [#{a => A, b => B, min_m => round(D), at_sim_ns => T, phase => Ph}
-                         || {{A, B}, {D, T, Ph}} <- lists:sort(maps:to_list(M))]}
+        M -> maps:merge(snap(train_rel, #{}),
+                        #{min_m => round(lists:min([D || {D, _, _} <- maps:values(M)])),
+                          pairs => [#{a => A, b => B, min_m => round(D), at_sim_ns => T, phase => Ph}
+                                    || {{A, B}, {D, T, Ph}} <- lists:sort(maps:to_list(M))]})
     end.
 
 snap(K, Default) ->
@@ -99,7 +100,8 @@ snap(K, Default) ->
 
 snapshot(#{events := E, passes := P, objects := O} = S) ->
     ets:insert(?AGENTS, [{{snapshot, events}, E}, {{snapshot, passes}, P}, {{snapshot, objects}, O},
-                         {{snapshot, train}, maps:get(train_min, S, #{})}]),
+                         {{snapshot, train}, maps:get(train_min, S, #{})},
+                         {{snapshot, train_rel}, maps:get(train_rel, S, #{})}]),
     S.
 
 %% a satellite's last owner-agent runs (owners = eagent), newest first
@@ -195,9 +197,9 @@ train(N, W, Miss, T0) ->
               end || Km <- [3.5, -3.5, 7.0, -7.0]],
     Ids = [Sat | Others],
     Objs = [begin
-                #{pos_m := Rs, vel_mps := Vs} = sat_owner:physics_state(ese:whereis(Id)),
+                #{pos_m := Rs, vel_mps := Vs, sim_ns := Ts} = sat_owner:physics_state(ese:whereis(Id)),
                 Tca = float(W + 120 * (K - 1)),
-                {Ro, Vo} = debris({Rs, Vs}, Tca, Miss, 0.9, 1.015),
+                {Ro, Vo} = debris({Rs, Vs}, Tca, Miss, 0.9, 1.015, Ts / ?S),
                 #{id => iolist_to_binary(io_lib:format("obj-~3..0B", [K])), target => Id, epoch_ns => T0,
                   pos_m => Ro, vel_mps => Vo, tca_s => Tca, miss0_m => Miss}
             end || {K, Id} <- lists:enumerate(lists:sublist(Ids, max(1, min(N, 5))))],
@@ -226,7 +228,18 @@ train_watch(Now, #{train := [_, _ | _] = Ids, events := Evs} = S) ->
                           _ -> {D, Now, #{A => Phase(A), B => Phase(B)}}
                       end}
              || {A, Ra} <- Pos, {B, Rb} <- Pos, A < B, D <- [swarm_orbit:norm(swarm_orbit:sub(Ra, Rb))]]),
-    S#{train_min => New};
+    %% every train satellite and train object relative to the middle (threatened) satellite at
+    %% this sample, in its curvilinear frame (x radial, y along-track, z cross-track, metres),
+    %% as /formations gives its members: a client draws the train with no propagation of its own
+    [{Mid, MidSt} | _] = Sts,
+    MidRV = {maps:get(pos_m, MidSt), maps:get(vel_mps, MidSt)},
+    Rel = fun(R) -> {X, Y, Z} = swarm_relative:curv_position(MidRV, {R, {0.0, 0.0, 0.0}}), [round3(X), round3(Y), round3(Z)] end,
+    S#{train_min => New,
+       train_rel => #{reference => Mid, sample_ns => Now,
+                      relative => #{satellites => maps:from_list([{Id, Rel(R)} || {Id, R} <- Pos]),
+                                    objects => maps:from_list([{Oid, Rel(element(1, at(O, Now)))}
+                                                               || #{id := Oid, target := Tg} = O <- maps:get(objects, S, []),
+                                                                  lists:member(Tg, Ids)])}}};
 train_watch(_, S) -> S.
 
 place(N, W, Miss) ->
@@ -236,8 +249,8 @@ place(N, W, Miss) ->
     %% the 5th satellite of the first full cluster of each shell, in turn
     Targets = lists:sublist(lists:append([[T] || Sh <- Shells, T <- [target(Sh, Ids)], T =/= none]), N),
     [begin
-         #{pos_m := R, vel_mps := V} = sat_owner:physics_state(ese:whereis(Sat)),
-         {Ro, Vo} = debris({R, V}, float(W), Miss, 0.9, 1.015),
+         #{pos_m := R, vel_mps := V, sim_ns := Ts} = sat_owner:physics_state(ese:whereis(Sat)),
+         {Ro, Vo} = debris({R, V}, float(W), Miss, 0.9, 1.015, Ts / ?S),
          #{id => iolist_to_binary(io_lib:format("obj-~3..0B", [K])), target => Sat, epoch_ns => Now,
            pos_m => Ro, vel_mps => Vo, tca_s => W, miss0_m => Miss}
      end || {K, Sat} <- lists:enumerate(Targets)].
@@ -309,12 +322,12 @@ assess(Sat, Obj, Now, Left) ->
     #{pos_m := R, vel_mps := V} = state_at(ese:whereis(Sat), Now),
     O = at(Obj, Now),
     Win = max(120.0, Left + 600),
-    #{tca_s := Tc, miss_m := Miss} = swarm_conjunction:closest({R, V}, O, 0.0, Win, 60.0),
+    #{tca_s := Tc, miss_m := Miss} = swarm_conjunction:closest({R, V}, O, 0.0, Win, 60.0, Now / ?S),
     %% with exact orbits the true pass is the predicted one (no second prediction: with
     %% the perturbations on, each costs some ten times the two-body one)
     True = case Sigma == 0.0 of
                true -> Miss;
-               false -> maps:get(miss_m, swarm_conjunction:closest({R, V}, at_truth(Obj, Now), 0.0, Win, 60.0))
+               false -> maps:get(miss_m, swarm_conjunction:closest({R, V}, at_truth(Obj, Now), 0.0, Win, 60.0, Now / ?S))
            end,
     case Sigma == 0.0 of
         true -> #{miss_m => Miss, true_miss_m => True, pc => null, required_miss_m => null};
@@ -349,14 +362,15 @@ target(Sh, Ids) ->
 %% with the motion the bodies really have (swarm_conjunction:advance/2, the run's
 %% perturbations): placed by two-body motion, under J2 an object planned to pass at 3 km
 %% passed at 17 to 361 km.
-debris({R, V}, Tca, Miss, Angle, Speed) ->
-    {Rt, Vt0} = swarm_conjunction:advance({R, V}, float(Tca)),
+%% (T: the state's simulation time, seconds)
+debris({R, V}, Tca, Miss, Angle, Speed, T) ->
+    {Rt, Vt0} = swarm_conjunction:advance({R, V}, T, float(Tca)),
     Vt = swarm_orbit:scale(Speed, Vt0),
     U = swarm_orbit:unit(Rt),
     Vo = swarm_orbit:add(swarm_orbit:add(swarm_orbit:scale(math:cos(Angle), Vt),
                                          swarm_orbit:scale(math:sin(Angle), swarm_orbit:cross(U, Vt))),
                          swarm_orbit:scale(swarm_orbit:dot(U, Vt) * (1 - math:cos(Angle)), U)),
-    swarm_conjunction:advance({swarm_orbit:add(Rt, swarm_orbit:scale(Miss, U)), Vo}, -float(Tca)).
+    swarm_conjunction:advance({swarm_orbit:add(Rt, swarm_orbit:scale(Miss, U)), Vo}, T + float(Tca), -float(Tca)).
 
 %% -- a pass ---------------------------------------------------------------------------
 
@@ -427,7 +441,7 @@ pass(Now, #{objects := Objs, events := Evs0, passes := Ps, cfg := Cfg} = S) ->
     %% thousands of states (at 600x a minute or more), so each is propagated to Now
     Sats = [{Id, R, V} || {Id, _} <- ets:tab2list(ese_owners), Pid <- [ese:whereis(Id)], is_pid(Pid),
                           #{pos_m := R, vel_mps := V} <- [catch state_at(Pid, Now)]],
-    Results = lists:zip(Objs, swarm_conjunction:screen_many(Sats, [at(O, Now) || O <- Objs], Horizon, ?THRESHOLD_M, 60.0)),
+    Results = lists:zip(Objs, swarm_conjunction:screen_many(Sats, [at(O, Now) || O <- Objs], Horizon, ?THRESHOLD_M, 60.0, Now / ?S)),
     Evs1 = lists:foldl(fun({#{id := Oid}, {Hits, _}}, E) ->
                            lists:foldl(fun(H, E2) -> screened(Oid, H, Now, Target, E2) end, E, Hits)
                        end, Evs0, Results),
@@ -462,10 +476,10 @@ at(#{pos_m := R, vel_mps := V, epoch_ns := E, growth_mps := G, growth_draw := Eg
     %% the catalogue as it is at Now: the extra along-track error of a prediction from
     %% the encounter's distance in time, the object moved by it along its orbit
     Left = max(0.0, (E + W * ?S - Now) / ?S),
-    {R1, V1} = swarm_conjunction:advance({R, V}, (Now - E) / ?S),
-    swarm_conjunction:advance({R1, V1}, Eg * G * Left / swarm_orbit:norm(V1));
+    {R1, V1} = swarm_conjunction:advance({R, V}, E / ?S, (Now - E) / ?S),
+    swarm_conjunction:advance({R1, V1}, Now / ?S, Eg * G * Left / swarm_orbit:norm(V1));
 at(#{pos_m := R, vel_mps := V, epoch_ns := E}, Now) ->
-    swarm_conjunction:advance({R, V}, (Now - E) / ?S).
+    swarm_conjunction:advance({R, V}, E / ?S, (Now - E) / ?S).
 
 %% One event per encounter: the same pair passing close again on a later orbit
 %% (orbits of nearly the same period meet again) is a new event, numbered.
@@ -636,7 +650,7 @@ maneuver(Now0, #{object_a := Sat} = Ev, Obj, Target, Left0) ->
     Others = neighbours_of(Members, States, Now, Horizon, L),
     %% planned with a 10% margin over the target
     Req = #{sats => States, object => at(Obj, Now), tca_s => Left, target_m => Target * 1.1,
-            horizon_s => Horizon, step_s => 60.0,
+            horizon_s => Horizon, step_s => 60.0, t0_s => Now / ?S,
             keep_tiers => keep_tiers(Members, Ev, Now, Left + 1800, Target),
             join_keep => case keep_tiers([Id || {Id, St} <- Others, is_map(St)], Ev, Now, Left + 1800, Target) of
                              [_All, Safe, []] -> Safe;
@@ -957,7 +971,7 @@ offset(Id, {R0, V0, T0}, Now) ->
             %% where it would be without the maneuver: perturbed as the satellite is
             Dt = (Now - T0) / ?S,
             {ok, Rr0, Vr0, _} = swarm_orbit:propagate(R0, V0, Dt),
-            {Rr, _} = swarm_perturb:perturb(swarm_perturb:enabled(), Id, {R0, V0}, {Rr0, Vr0}, Dt),
+            {Rr, _} = swarm_perturb:perturb(swarm_perturb:enabled(), Id, {R0, V0}, {Rr0, Vr0}, Dt, T0 / ?S),
             swarm_orbit:norm(swarm_orbit:sub(R, Rr))
     end.
 
@@ -1033,7 +1047,7 @@ neighbours_of(Members, States, Now, Horizon, L) ->
     %% computed once (one screening per member took seconds with the perturbations on)
     Near = lists:usort([I || {Hits, _} <- swarm_conjunction:screen_many(
                                              All, [{maps:get(pos_m, St), maps:get(vel_mps, St)} || {_, St} <- States],
-                                             Horizon, 20000.0, 60.0),
+                                             Horizon, 20000.0, 60.0, Now / ?S),
                              #{sat := I} <- Hits]),
     [{Id, maps:merge(maps:with([pos_m, vel_mps, mass_kg, propellant_kg], state_at(ese:whereis(Id), Now)),
                      #{thrust_n => maps:get(thrust_n, L), isp_s => maps:get(isp_s, L)})} || Id <- Near].
@@ -1047,7 +1061,7 @@ state_at(Pid, Now) ->
     #{pos_m := R, vel_mps := V, sim_ns := T} = St = sat_owner:physics_state(Pid),
     Dt = (Now - T) / ?S,
     {ok, R1a, V1a, _} = swarm_orbit:propagate(R, V, Dt),
-    {R1, V1} = swarm_perturb:perturb(swarm_perturb:enabled(), maps:get(sat_id, St, null), {R, V}, {R1a, V1a}, Dt),
+    {R1, V1} = swarm_perturb:perturb(swarm_perturb:enabled(), maps:get(sat_id, St, null), {R, V}, {R1a, V1a}, Dt, T / ?S),
     St#{pos_m := R1, vel_mps := V1, sim_ns := Now}.
 
 

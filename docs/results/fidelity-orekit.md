@@ -65,3 +65,89 @@ a day; the 10 km of "degrees 3–4" above is mostly their tesseral and sectorial
 The next step towards reality is therefore the Earth's rotation in the engine (the time of day of every force
 evaluation), so that the tesseral terms of degrees 2–8 can be added; it is a larger change than J3 and J4 were, and it
 is where the kilometres are.
+
+## The field to degree and order 8, with the Earth's rotation (9 December 2026)
+
+The engine now has the field the table above points to: EIGEN-6S to degree and order 8, every term, in the
+Earth-fixed frame, with the Earth turning under the orbit (modes `geopotential` and `geopotential_drag`,
+`swarm_geopotential`).
+- **The coefficients:** generated from the same EIGEN-6S file Orekit uses (`swarm_eigen6s`).
+- **The Earth's orientation:** IAU 1976 precession and IAU 2006 sidereal time. Nutation, polar motion and UT1 − UTC
+  are left out.
+- **The acceleration:** by Montenbruck and Gill's recursions. It agrees with the gradient of the potential computed
+  from its definition to 1e-9 (a unit test).
+
+Measured the same way ([history/orekit-fidelity-20261209-221247](history/orekit-fidelity-20261209-221247/), commit `5ccf45b`):
+
+| After a day | 400 km | 550 km | 800 km |
+|---|---|---|---|
+| the engine's field against Orekit's identical one (EIGEN-6S 8x8 in ITRF, with Earth orientation data) | **57 m** | **54 m** | **48 m** |
+| **the engine with `geopotential_drag` against the fullest model** (NRLMSISE-00) | **286 m** | **528 m** | **284 m** |
+| the same against the fullest model with the engine's atmosphere | 1.21 km | 991 m | 326 m |
+| (with `zonal_drag`, as above) | 17.7 km | 15.7 km | 13.7 km |
+| (with `j2_drag`) | 18.3 km | 17.0 km | 15.2 km |
+
+**The engine is now within a few hundred metres a day of Orekit's fullest model in low orbit,** where it was 15–18
+km.
+- **The model itself is right:** within about 50 m a day of Orekit's same field, the rest being nutation and the
+  Earth orientation data, as for the zonal model.
+- **What remains of the difference:** the atmosphere (the fixed table against the day's solar activity: hundreds of
+  metres at 400 km) and the field beyond degree 8 (1.1 km at 400 km, shown above). The two partly cancel, so
+  "against the fullest model" is not the sum of the rows.
+
+**Not yet a run option.** The force depends on the time, and the predictions (screening, the avoidance planner,
+the debris, formations and navigation) do not pass it yet: the engine's interface refuses these modes rather than
+plan with a different Earth than the satellites fly in. That is the next step.
+
+## The field and the frames from PQCF (10 December 2026)
+
+The engine's own field and frames are replaced by PQCF's (github.com/quanterall/pqcf: `pq_icgem`, `pq_geopotential`,
+`pq_frames`), which PQCF implemented and certified with Lean 4 at this project's request (docs/requests/).
+- **The field:** before the swap, PQCF's field agreed with the engine's to 1e-16 at the reference points.
+- **What PQCF adds:**
+  - the annual and semi-annual terms of EIGEN-6S;
+  - the full Earth orientation of the IERS Conventions (2010): IAU 2006/2000A precession and nutation, polar motion
+    and UT1 − UTC from the IERS data.
+
+  The frame's slow parts are taken at the middle of each simulated hour.
+
+Measured the same way ([history/orekit-fidelity-20261210-083015](history/orekit-fidelity-20261210-083015/), commit `3c73808`):
+
+| After a day | 400 km | 550 km | 800 km |
+|---|---|---|---|
+| the engine's field against Orekit's identical one, **with PQCF's frames** | **2.4 m** | **2.3 m** | **2.1 m** |
+| (the engine's own frames, above) | 57 m | 54 m | 48 m |
+| **the engine with `geopotential_drag` against the fullest model** (NRLMSISE-00) | **235 m** | **477 m** | **238 m** |
+| (the engine's own frames, above) | 286 m | 528 m | 284 m |
+
+**What the measurements show.**
+- The 50 m a day was the frames the engine left out (nutation, polar motion, UT1 − UTC). With PQCF's, the engine is
+  within about 2 m a day of Orekit's same field.
+- What remains against the fullest model is the atmosphere and the field beyond degree 8.
+
+**Still not a run option:** it waits for the lean-check verdicts on PQCF's `geopotential` and `frames` certificates
+(written, not yet checked), and for the predictions to pass the time.
+
+## The geopotential as a run option, and its cost (10 December 2026)
+
+Since PR #93 every prediction passes the time of its states (screening, the planner, debris, formations, navigation),
+and the run parameter `perturbations` takes `geopotential` and `geopotential_drag` (physics model version 6). The
+scenarios behave as in the other modes ([geopotential-scenarios](history/)):
+- the six-object case: six resolved at 2.2 km;
+- the train with four hours of warning: nothing short and the satellites at least 3.46 km apart, as far as the run
+  went;
+- formations: as in `j2_drag` and `zonal_drag`.
+
+**The cost.** Measured warmed up on host A, one core:
+
+| | µs |
+|---|---|
+| PQCF's field, degree 8 (`pq_geopotential:accel`) | 6.9 |
+| the engine's wiring (the frame and three matrix-vector products) | 1.3 |
+| a satellite's 30 s step (6 force evaluations): `j2_drag` / `zonal` / `geopotential_drag` | 6.0 / 8.9 / 54.7 |
+
+So a run in `geopotential_drag` is about 9 times slower than in `j2_drag`: the six-object case took 456 s of wall time
+instead of 54 s. **A correction:** the run's notes and PR #93 said 15.6 µs a call, about 7 µs of it the wiring. That
+measurement was not warmed up: it included the hour's frame parts, which a run computes once per simulated hour for all
+satellites. The wiring is 1.3 µs. The cost is PQCF's field. Its speed-up is asked of PQCF (pure Erlang, about 1 µs a
+call: REQUEST-2026-12-10-PQCF-geopotential-speed.md), as the project's math lives there.

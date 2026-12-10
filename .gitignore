@@ -14,3 +14,4 @@ runs/
 Mnesia*/
 .erlang.cookie
 _checkouts/
+__pycache__/

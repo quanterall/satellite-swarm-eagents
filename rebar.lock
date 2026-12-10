@@ -5,6 +5,10 @@
   {git,"https://github.com/quanterall/eagent-swarm-engine.git",
        {ref,"7c2700312fa9c9a5d4cdfaef191ecc200188a5b7"}},
   0},
+ {<<"pq">>,
+  {git,"https://github.com/quanterall/pqcf.git",
+       {ref,"6d44725469440fd1d7d1d3df184b654e33e535e9"}},
+  0},
  {<<"ranch">>,{pkg,<<"ranch">>,<<"1.8.0">>},1}]}.
 [
 {pkg_hash,[

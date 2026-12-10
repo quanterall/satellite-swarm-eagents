@@ -48,10 +48,24 @@ train_keeps_running() ->
     R = binary_to_list(Id),
     ok = wait_running(R, 50),
     ok = wait_sim(R, 3 * 3600 * 1000000000, 400),
-    {200, #{<<"train">> := #{<<"min_m">> := Min, <<"pairs">> := Pairs}}} = http_get("/runs/" ++ R ++ "/conjunctions"),
+    {200, #{<<"train">> := #{<<"min_m">> := Min, <<"pairs">> := Pairs, <<"reference">> := Ref, <<"sample_ns">> := _,
+                             <<"relative">> := #{<<"satellites">> := RelSats, <<"objects">> := RelObjs}}}} =
+        http_get("/runs/" ++ R ++ "/conjunctions"),
     ?assertEqual(10, length(Pairs)),
+    %% every train satellite and object relative to the middle one: itself at the origin
+    ?assertEqual(5, map_size(RelSats)),
+    ?assertEqual(5, map_size(RelObjs)),
+    [X0, Y0, Z0] = maps:get(Ref, RelSats),
+    ?assert(abs(X0) + abs(Y0) + abs(Z0) < 1.0e-6),
     ?assert(is_integer(Min)),
-    {200, #{<<"state">> := <<"stopped">>}} = post("/runs/" ++ R ++ "/stop", #{}).
+    {200, #{<<"state">> := <<"stopped">>}} = post("/runs/" ++ R ++ "/stop", #{}),
+    %% the stored run keeps the train and its last sample, for close-ups after a stop
+    %% (the run went on between the two reads: its least distance as at the stop)
+    {200, #{<<"train">> := #{<<"min_m">> := MinStop, <<"reference">> := _, <<"relative">> := #{<<"satellites">> := RelStop}}}} =
+        http_get("/runs/" ++ R ++ "/conjunctions"),
+    ?assert(MinStop =< Min),
+    ?assertEqual(5, map_size(RelStop)),
+    {ok, #{train := #{min_m := MinStop}}} = swarm_run_store:read(list_to_binary(R), conjunctions).
 
 wait_sim(_, _, 0) -> error(sim_stalled);
 wait_sim(R, Ns, K) ->

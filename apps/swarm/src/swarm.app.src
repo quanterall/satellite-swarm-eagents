@@ -1,6 +1,6 @@
 {application, swarm,
  [{description, "satellite-swarm-eagents: simulated satellites as eSE's domain"},
-  {vsn, "0.9.0"},
+  {vsn, "0.10.0"},
   {registered, []},
   {mod, {swarm_app, []}},
   {applications, [kernel, stdlib, crypto, ese]},

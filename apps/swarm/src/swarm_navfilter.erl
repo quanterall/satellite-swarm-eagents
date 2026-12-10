@@ -14,7 +14,7 @@
 %% to tell apart.)
 -module(swarm_navfilter).
 
--export([fit/4, fit_physics/5, fit_physics_cov/5, lsq/1]).
+-export([fit/4, fit_physics/5, fit_physics/6, fit_physics_cov/5, fit_physics_cov/6, lsq/1]).
 
 %% Obs: [{T_s, {X, Y, Z}}] (curvilinear, metres), Imp: [{T_s, {Dvx, Dvy, Dvz}}], Now_s
 %% -> {ok, {Pos, Vel}, ResidualRms_m} | insufficient | {inconsistent, ResidualRms_m}
@@ -132,8 +132,12 @@ sq(X) -> X * X.
 %% Obs: [{T_s, Pos, ChiefRV}] (the reference's measured inertial state with each),
 %% Imp as fit/4, Now_s, N the mean motion (for the CW start)
 %% -> {ok, {Pos, Vel}, ResidualRms_m} | insufficient
-fit_physics(Mode, N, Obs, Imp, Now) ->
-    case fit_physics_cov(Mode, N, Obs, Imp, Now) of
+fit_physics(Mode, N, Obs, Imp, Now) -> fit_physics(Mode, N, Obs, Imp, Now, untimed()).
+
+%% (Base: the simulation time, seconds since the run's start, of the fit's time origin; for
+%% the perturbation modes whose force depends on the time; refused without it)
+fit_physics(Mode, N, Obs, Imp, Now, Base) ->
+    case fit_physics_cov(Mode, N, Obs, Imp, Now, Base) of
         {ok, Est, Rms, _} -> {ok, Est, Rms};
         Other -> Other
     end.
@@ -143,7 +147,9 @@ fit_physics(Mode, N, Obs, Imp, Now) ->
 %% variance, carried from the window's start to now by the fit's own propagation,
 %% linearised numerically). The measurements' errors are taken as independent; they are
 %% not (each satellite's error is correlated in time), so it can understate.
-fit_physics_cov(Mode, N, Obs, Imp, Now) ->
+fit_physics_cov(Mode, N, Obs, Imp, Now) -> fit_physics_cov(Mode, N, Obs, Imp, Now, untimed()).
+
+fit_physics_cov(Mode, N, Obs, Imp, Now, Base) ->
     Obs2 = [{T, P} || {T, P, _} <- Obs],
     case fit(N, Obs2, Imp, Now) of
         {ok, _, _} ->
@@ -153,10 +159,10 @@ fit_physics_cov(Mode, N, Obs, Imp, Now) ->
             Times = [T || {T, _, _} <- Sorted],
             %% the reference's track is the same for every member of a formation (same
             %% measurement times and states): computed once (kept in the caller's process)
-            Chief = memo({chief, Ch0, Times, Mode}, fun() -> chain(Mode, Ch0, T0, Times, []) end),
+            Chief = memo({chief, Ch0, Times, Mode, Base}, fun() -> chain({Mode, Base}, Ch0, T0, Times, []) end),
             Meas = [P || {_, P, _} <- Sorted],
             Resid = fun(X) ->
-                        Dep = member_chain(Mode, swarm_relative:from_curv(Ch0, xpos(X), xvel(X)), T0, Times, Imp),
+                        Dep = member_chain({Mode, Base}, swarm_relative:from_curv(Ch0, xpos(X), xvel(X)), T0, Times, Imp),
                         lists:append([[A - B || {A, B} <- lists:zip(tuple_to_list(swarm_relative:curv_position(C, D)),
                                                                      tuple_to_list(M))]
                                       || {C, D, M} <- lists:zip3(Chief, Dep, Meas)])
@@ -164,9 +170,9 @@ fit_physics_cov(Mode, N, Obs, Imp, Now) ->
             X = gauss_newton(Resid, vec(P0, V0), 4),
             R = Resid(X),
             Rms = math:sqrt(lists:sum([E * E || E <- R]) / length(R)),
-            [ChNow] = memo({chief_now, Ch0, Now, Mode}, fun() -> chain(Mode, Ch0, T0, [Now], []) end),
+            [ChNow] = memo({chief_now, Ch0, Now, Mode, Base}, fun() -> chain({Mode, Base}, Ch0, T0, [Now], []) end),
             NowOf = fun(Xa) ->
-                        [DepNow] = member_chain(Mode, swarm_relative:from_curv(Ch0, xpos(Xa), xvel(Xa)), T0, [Now], Imp),
+                        [DepNow] = member_chain({Mode, Base}, swarm_relative:from_curv(Ch0, xpos(Xa), xvel(Xa)), T0, [Now], Imp),
                         swarm_relative:to_curv(ChNow, DepNow)
                     end,
             Est = NowOf(X),
@@ -200,15 +206,22 @@ mat_mul(A, B) ->
 xpos([A, B, C | _]) -> {A, B, C}.
 xvel([_, _, _, D, E, F]) -> {D, E, F}.
 
-%% one coasting step with the run's perturbations (step-independent: swarm_perturb)
-step(_, {R, V}, Dt) when Dt == 0 -> {R, V};
-step(Mode, {R, V}, Dt) ->
+%% one coasting step with the run's perturbations (step-independent: swarm_perturb), from
+%% the fit's relative time T (its origin at Base)
+step(_, {R, V}, _, Dt) when Dt == 0 -> {R, V};
+step({Mode, Base}, {R, V}, T, Dt) ->
     {ok, R1, V1, _} = swarm_orbit:propagate(R, V, Dt),
-    swarm_perturb:perturb(Mode, null, {R, V}, {R1, V1}, Dt).
+    swarm_perturb:perturb(Mode, null, {R, V}, {R1, V1}, Dt, Base + T).
+
+untimed() ->
+    case swarm_perturb:timed(swarm_perturb:enabled()) of
+        true -> error({prediction_needs_time, swarm_perturb:enabled()});
+        false -> 0.0
+    end.
 
 %% the states at the given times (ascending), from S at T0
 chain(Mode, S, T0, Times, _) ->
-    {_, _, Out} = lists:foldl(fun(T, {Tp, Sp, Acc}) -> S1 = step(Mode, Sp, T - Tp), {T, S1, [S1 | Acc]} end,
+    {_, _, Out} = lists:foldl(fun(T, {Tp, Sp, Acc}) -> S1 = step(Mode, Sp, Tp, T - Tp), {T, S1, [S1 | Acc]} end,
                               {T0, S, []}, Times),
     lists:reverse(Out).
 
@@ -216,7 +229,7 @@ chain(Mode, S, T0, Times, _) ->
 member_chain(Mode, S, T0, Times, Imp) ->
     Events = lists:sort([{T, obs} || T <- Times] ++ [{Tb, {imp, Dv}} || {Tb, Dv} <- Imp, Tb > T0]),
     {_, _, Out} = lists:foldl(fun({T, What}, {Tp, Sp, Acc}) ->
-                                  S1 = step(Mode, Sp, T - Tp),
+                                  S1 = step(Mode, Sp, Tp, T - Tp),
                                   case What of
                                       obs -> {T, S1, [S1 | Acc]};
                                       {imp, Dv} -> {T, kick(S1, Dv), Acc}

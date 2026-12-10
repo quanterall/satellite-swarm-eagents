@@ -19,11 +19,16 @@
 %%   are separate encounters).
 -module(swarm_screen).
 
--export([screen/5]).
+-export([screen/5, screen/6]).
 
 -define(CELL_M, 100000.0).
 
-screen(Bodies, Admit, Horizon, Threshold, Dt) ->
+screen(Bodies, Admit, Horizon, Threshold, Dt) -> screen(Bodies, Admit, Horizon, Threshold, Dt, untimed()).
+
+%% screen/5 with the bodies' common simulation time Ts (seconds since the run's start), for the
+%% perturbation modes whose force depends on the time (swarm_perturb:timed/1); screen/5
+%% refuses those
+screen(Bodies, Admit, Horizon, Threshold, Dt, Ts) ->
     T0 = erlang:monotonic_time(millisecond),
     Steps = max(1, ceil(Horizon / Dt)),
     Chunks = erlang:system_info(schedulers_online),
@@ -35,7 +40,7 @@ screen(Bodies, Admit, Horizon, Threshold, Dt) ->
     Self = self(),
     Refs = [begin
                 Ref = make_ref(),
-                spawn_link(fun() -> Self ! {Ref, chunk(Bodies, Admit, K * Per, min(Steps, (K + 1) * Per), Dt, Margin)} end),
+                spawn_link(fun() -> Self ! {Ref, chunk(Bodies, Admit, K * Per, min(Steps, (K + 1) * Per), Dt, Margin, Ts)} end),
                 Ref
             end || K <- lists:seq(0, Chunks - 1), K * Per < Steps],
     Cands = lists:usort(lists:append([receive {Ref, C} -> C end || Ref <- Refs])),
@@ -45,18 +50,18 @@ screen(Bodies, Admit, Horizon, Threshold, Dt) ->
     Found = pmap(fun({A, B, Ks}) ->
                      {_, Sa} = maps:get(A, Ix), {_, Sb} = maps:get(B, Ix),
                      From = max(0.0, (hd(Ks) - 1) * Dt), To = min(Horizon, (lists:last(Ks) + 2) * Dt),
-                     #{miss_m := M} = C = swarm_conjunction:closest(Sa, Sb, From, To, Dt),
+                     #{miss_m := M} = C = swarm_conjunction:closest(Sa, Sb, From, To, Dt, Ts),
                      case M < Threshold of true -> [C#{a => A, b => B}]; false -> [] end
                  end, Windows),
     #{conjunctions => lists:sort(fun(#{miss_m := X}, #{miss_m := Y}) -> X =< Y end, lists:append(Found)),
       candidates => length(Windows), steps => Steps, ms => erlang:monotonic_time(millisecond) - T0}.
 
 %% the candidate {Pair, Step} of steps [K0, K1)
-chunk(Bodies, Admit, K0, K1, Dt, Margin) ->
-    S0 = [{Id, Tag, swarm_conjunction:advance(S, K0 * Dt)} || {Id, Tag, S} <- Bodies],
+chunk(Bodies, Admit, K0, K1, Dt, Margin, Ts) ->
+    S0 = [{Id, Tag, swarm_conjunction:advance(S, Ts, K0 * Dt)} || {Id, Tag, S} <- Bodies],
     {_, Acc} = lists:foldl(
                  fun(K, {States, Acc0}) ->
-                     Next = [{Id, Tag, swarm_conjunction:advance(S, Dt)} || {Id, Tag, S} <- States],
+                     Next = [{Id, Tag, swarm_conjunction:advance(S, Ts + K * Dt, Dt)} || {Id, Tag, S} <- States],
                      {Next, step(States, Next, Admit, K, Margin, Acc0)}
                  end, {S0, []}, lists:seq(K0, K1 - 1)),
     Acc.
@@ -111,3 +116,9 @@ pmap(F, L) ->
 chunks([], _) -> [];
 chunks(L, N) when length(L) =< N -> [L];
 chunks(L, N) -> {A, B} = lists:split(N, L), [A | chunks(B, N)].
+
+untimed() ->
+    case swarm_perturb:timed(swarm_perturb:enabled()) of
+        true -> error({prediction_needs_time, swarm_perturb:enabled()});
+        false -> 0.0
+    end.
